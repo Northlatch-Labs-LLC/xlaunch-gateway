@@ -13,7 +13,12 @@ jobs:
         with:
           node-version: 22
       - name: Install
-        run: npm ci
+        # The lockfile records every optional platform binding (rolldown,
+        # esbuild, better-sqlite3), but npm ci installs only this runner's
+        # (npm/cli#4828) and vitest 4 hard-fails without its rolldown
+        # binding. A plain `npm i` afterwards back-fills the missing
+        # optional deps without disturbing resolved versions.
+        run: npm ci && npm i
       - name: "Gate: lint"
         run: npm run lint --if-present
       - name: "Gate: test"
