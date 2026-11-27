@@ -18,6 +18,7 @@ import { getRegisteredEngines } from './registry.js';
 import { recordCompressionStats } from './stats.js';
 import type {
   CompressRequestOptions,
+  CompressionEngineConfig,
   CompressionMode,
   CompressionRequestStats,
   CompressionResult,
@@ -159,12 +160,15 @@ export function compressRequest(
         trustProjectFilters: config.trustProjectFilters,
       });
       if (!validated.success) throw new Error(`Invalid ${engine.id} configuration`);
+      // zod 4 types safeParse output as unknown where zod 3 said any; the
+      // engine's own configSchema has already validated it here.
+      const engineValidatedConfig = validated.data as CompressionEngineConfig;
       const frozenMessageIndexes = engine.lossless
         ? stableFrozen
         : new Set([...stableFrozen, ...cacheFrozen]);
       const result = engine.apply({
         messages: current,
-        config: validated.data,
+        config: engineValidatedConfig,
         context: {
           mode,
           tools: options.tools,
