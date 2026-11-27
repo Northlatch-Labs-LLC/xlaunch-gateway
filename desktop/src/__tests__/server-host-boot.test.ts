@@ -105,6 +105,12 @@ vi.mock('../../../server/src/services/health.js', () => ({
   checkAllKeys: vi.fn(async () => ({})),
 }));
 
+vi.mock('../../../server/src/services/payment-watcher.js', () => ({
+  startPaymentWatcher: vi.fn(() => {
+    calls.push('startPaymentWatcher');
+  }),
+}));
+
 vi.mock('../../../server/src/services/auth.js', () => ({
   userCount: vi.fn(() => 1),
   createUser: vi.fn(),
@@ -160,6 +166,7 @@ describe('desktop server boot sequence (#949)', () => {
       'listen',
       'startHealthChecker',
       'startCooldownProbe',
+      'startPaymentWatcher',
       'startBackupScheduler',
       'startCustomModelSync',
       'startWakeDetect',

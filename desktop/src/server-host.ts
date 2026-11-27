@@ -16,6 +16,7 @@ import { startHealthChecker, checkAllKeys } from '../../server/src/services/heal
 import { startCooldownProbe } from '../../server/src/services/cooldown-probe.js';
 import { startCustomModelSync } from '../../server/src/services/custom-model-sync.js';
 import { startBackupScheduler } from '../../server/src/services/backups.js';
+import { startPaymentWatcher } from '../../server/src/services/payment-watcher.js';
 import { cleanupExpiredCooldowns } from '../../server/src/services/ratelimit.js';
 import { loadCacheFromDb } from '../../server/src/services/cache.js';
 import { startWakeDetect } from '../../server/src/lib/wake-detect.js';
@@ -94,6 +95,7 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
   const scheduler = new NodeScheduler();
   startHealthChecker(scheduler);
   startCooldownProbe(scheduler);
+  startPaymentWatcher();
   startBackupScheduler(scheduler);
   startCustomModelSync(getDb(), scheduler);
   // Post-sleep recovery — the menu-bar app on a laptop is the canonical
