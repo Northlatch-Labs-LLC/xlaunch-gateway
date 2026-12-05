@@ -20,6 +20,7 @@
     "db:migration:create": "tsx src/db/migrate/cli.ts create"
   },
   "dependencies": {
+    "@mysten/sui": "^3.1.1",
     "@xlaunch-gateway/shared": "*",
     "ajv": "^8.20.0",
     "body-parser": "^2.4.0",
@@ -33,6 +34,7 @@
     "sharp": "^0.35.3",
     "socks-proxy-agent": "^10.0.0",
     "undici": "^7.30.2",
+    "viem": "^2.58.10",
     "zod": "^4.6.7"
   },
   "devDependencies": {

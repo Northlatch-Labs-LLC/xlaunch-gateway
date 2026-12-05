@@ -19,6 +19,7 @@ import { warnOnEnvDrift } from './lib/env-drift.js';
 import { warnOnRoutingOverrideDrift } from './services/model-weight-overrides.js';
 import { installLogRedaction } from './lib/log-redaction.js';
 import { cleanupExpiredCooldowns } from './services/ratelimit.js';
+import { startHarnessAccessPrune } from './services/harness-access.js';
 import { loadCacheFromDb } from './services/cache.js';
 
 // Before any other statement runs, so no provider key can reach stdout — users
@@ -61,6 +62,12 @@ async function main() {
   if (expiredCooldowns > 0) {
     console.log(`[ratelimit] cleared ${expiredCooldowns} expired cooldown${expiredCooldowns === 1 ? '' : 's'}`);
   }
+
+  // Harness access links are credentials with a day to live, and their expired
+  // rows are invisible to every read but still sit in the table the account
+  // page lists from and the mint cap counts over. One sweep at boot, while the
+  // DB is quiet, then an hourly pass for the rest of the process's life.
+  startHarnessAccessPrune(scheduler);
 
   // First-run hardening: when the dashboard is still unclaimed, mint a one-time
   // setup code and log it. A loopback browser can finish setup without it; a

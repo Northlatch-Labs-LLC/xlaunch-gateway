@@ -1,8 +1,19 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import type { Express } from 'express';
 import { createApp } from '../../app.js';
-import { initDb } from '../../db/index.js';
-import { createCustomer, createCustomerSession } from '../../services/customer-auth.js';
+import { initDb, getDb } from '../../db/index.js';
+import {
+  completePasswordReset,
+  createCustomer,
+  createCustomerSession,
+  createPasswordReset,
+  hashToken,
+} from '../../services/customer-auth.js';
+import {
+  mintHarnessAccess,
+  pruneExpiredHarnessAccess,
+  verifyHarnessAccess,
+} from '../../services/harness-access.js';
 import { mailConfig } from '../../services/mailer.js';
 
 const EMAIL = 'harness@example.com';
@@ -44,8 +55,9 @@ describe('hosted harness access', () => {
 
     const verified = await call(app, 'POST', '/customer-api/harness-verify', { token: minted.body?.token });
     expect(verified.status).toBe(200);
-    expect(verified.body?.ok).toBe(true);
-    expect(verified.body?.email).toBe(EMAIL);
+    // The answer carries nothing but liveness: this endpoint is
+    // unauthenticated, and the account's address rides no stranger's probe.
+    expect(verified.body).toEqual({ ok: true });
   });
 
   it('builds the access URL when the harness origin is configured', async () => {
@@ -87,6 +99,111 @@ describe('hosted harness access', () => {
     expect(expired.status).toBe(401);
   });
 
+  it('signing out revokes the harness tokens of the session that signed out', async () => {
+    getDb().prepare('DELETE FROM customer_harness_access').run();
+    const session = createCustomerSession(1);
+    const minted = await call(app, 'POST', '/customer-api/harness-access', {}, session);
+    const token = minted.body?.token as string;
+    expect(verifyHarnessAccess(token)).not.toBeNull();
+
+    await call(app, 'POST', '/customer-api/logout', {}, session);
+
+    // A harness link that outlives its session is a credential left behind.
+    expect(verifyHarnessAccess(token)).toBeNull();
+  });
+
+  it('completing a password reset revokes the harness tokens too', () => {
+    getDb().prepare('DELETE FROM customer_harness_access').run();
+    const minted = mintHarnessAccess(1);
+    expect(verifyHarnessAccess(minted.token)).not.toBeNull();
+
+    const reset = createPasswordReset(EMAIL);
+    expect(reset).not.toBeNull();
+    const done = completePasswordReset(reset!.token, 'a-new-password-1');
+    expect(done.ok).toBe(true);
+
+    // Same rule as the sessions: someone resetting a password fears the
+    // account is not theirs alone, and every old credential answers for it.
+    expect(verifyHarnessAccess(minted.token)).toBeNull();
+  });
+
+  it('caps live tokens at five and refuses further mints with a 409', async () => {
+    getDb().prepare('DELETE FROM customer_harness_access').run();
+    const session = createCustomerSession(1);
+    for (let i = 0; i < 5; i += 1) {
+      const minted = await call(app, 'POST', '/customer-api/harness-access', {}, session);
+      expect(minted.status, `mint ${String(i + 1)}`).toBe(200);
+    }
+    const sixth = await call(app, 'POST', '/customer-api/harness-access', {}, session);
+    expect(sixth.status).toBe(409);
+    expect(sixth.body?.error?.message).toBe('harness token limit reached');
+
+    // The emailed path refuses the same way, before any mail pretends to go.
+    const emailed = await call(app, 'POST', '/customer-api/harness-access/email', {}, session);
+    expect(emailed.status).toBe(409);
+
+    // An expired row no longer counts, so expiry opens a slot by itself.
+    getDb().prepare('UPDATE customer_harness_access SET expires_at_ms = ?').run(Date.now() - 1);
+    expect((await call(app, 'POST', '/customer-api/harness-access', {}, session)).status).toBe(200);
+  });
+
+  it('lists the own live tokens, and only the own live tokens', async () => {
+    getDb().prepare('DELETE FROM customer_harness_access').run();
+    createCustomer('harness-2@example.com', 'a-tidy-password-1');
+    const session = createCustomerSession(1);
+    const other = createCustomerSession(2);
+
+    await call(app, 'POST', '/customer-api/harness-access', {}, session);
+    await call(app, 'POST', '/customer-api/harness-access', {}, other);
+
+    const list = await call(app, 'GET', '/customer-api/harness-access', undefined, session);
+    expect(list.status).toBe(200);
+    const rows = list.body as { id: number; createdAt: string; expiresAtMs: number }[];
+    expect(rows).toHaveLength(1);
+    expect(typeof rows[0]?.createdAt).toBe('string');
+    expect(rows[0]?.expiresAtMs).toBeGreaterThan(Date.now());
+
+    // The other account sees its own single row, never the first account's.
+    const otherList = await call(app, 'GET', '/customer-api/harness-access', undefined, other);
+    expect(otherList.body).toHaveLength(1);
+    expect((otherList.body as { id: number }[])[0]?.id).not.toBe(rows[0]?.id);
+    // And a stranger is a stranger.
+    expect((await call(app, 'GET', '/customer-api/harness-access')).status).toBe(401);
+  });
+
+  it('revokes one own token by id, and another account id reads as not found', async () => {
+    getDb().prepare('DELETE FROM customer_harness_access').run();
+    createCustomer('harness-3@example.com', 'a-tidy-password-1');
+    const session = createCustomerSession(1);
+    const other = createCustomerSession(3);
+
+    const minted = await call(app, 'POST', '/customer-api/harness-access', {}, session);
+    const id = ((await call(app, 'GET', '/customer-api/harness-access', undefined, session)).body as { id: number }[])[0]?.id as number;
+    expect(id).toBeGreaterThan(0);
+
+    // Another account cannot revoke what is not theirs...
+    expect((await call(app, 'DELETE', `/customer-api/harness-access/${String(id)}`, {}, other)).status).toBe(404);
+    // ...the owner can, once.
+    expect((await call(app, 'DELETE', `/customer-api/harness-access/${String(id)}`, {}, session)).status).toBe(200);
+    expect((await call(app, 'DELETE', `/customer-api/harness-access/${String(id)}`, {}, session)).status).toBe(404);
+    // And the revoked token is dead for the harness too.
+    expect((await call(app, 'POST', '/customer-api/harness-verify', { token: minted.body?.token })).status).toBe(401);
+    // A nonsense id is a 400, not a crash.
+    expect((await call(app, 'DELETE', '/customer-api/harness-access/not-a-number', {}, session)).status).toBe(400);
+  });
+
+  it('the prune collects expired rows and leaves live ones', () => {
+    getDb().prepare('DELETE FROM customer_harness_access').run();
+    const keep = mintHarnessAccess(1);
+    const stale = mintHarnessAccess(1);
+    getDb().prepare('UPDATE customer_harness_access SET expires_at_ms = ? WHERE token_hash = ?')
+      .run(Date.now() - 1, hashToken(stale.token));
+
+    expect(pruneExpiredHarnessAccess()).toBe(1);
+    expect(verifyHarnessAccess(keep.token)).not.toBeNull();
+    expect(verifyHarnessAccess(stale.token)).toBeNull();
+    expect(pruneExpiredHarnessAccess()).toBe(0);
+  });
 
   it('selects the resend transport from RESEND_API_KEY and demands a sender', () => {
     process.env.RESEND_API_KEY = 're_test';
@@ -108,8 +225,9 @@ describe('hosted harness access', () => {
     // No harness origin configured in this suite: the route says so rather
     // than pretending an email went out.
     expect(emailed.status).toBe(503);
+    // Signup is fail-closed on mail now: an account whose verification link
+    // could never be sent is not created at all.
     const signup = await call(app, 'POST', '/customer-api/signup', { email: 'welcome@example.com', password: PASSWORD });
-    expect(signup.status).toBe(201);
-    expect(signup.body?.harnessAccessUrl).toBeUndefined();
+    expect(signup.status).toBe(503);
   });
 });

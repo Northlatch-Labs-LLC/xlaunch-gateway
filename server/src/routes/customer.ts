@@ -21,14 +21,21 @@ import {
   createPasswordReset,
   deleteCustomerSession,
   issueEmailVerification,
+  normalizeEmail,
   validateCustomerSession,
   verifyCustomer,
   verifyEmailToken,
   type CustomerSession,
 } from '../services/customer-auth.js';
 import { planFor } from '../services/customer-plan.js';
-import { mintHarnessAccess, verifyHarnessAccess } from '../services/harness-access.js';
 import {
+  listHarnessAccess,
+  mintHarnessAccess,
+  revokeHarnessAccess,
+  verifyHarnessAccess,
+} from '../services/harness-access.js';
+import {
+  mailConfig,
   sendHarnessAccessMail,
   sendPasswordResetMail,
   sendSignupMail,
@@ -36,7 +43,13 @@ import {
 } from '../services/mailer.js';
 import { createAdminRateLimiter } from '../middleware/rateLimit.js';
 import { balanceOf, ledgerFor, usdPerMillionTokens, billingEnabled } from '../services/billing.js';
-import { paymentConfig, normalizeSuiAddress } from '../services/payment-watcher.js';
+import { paymentConfig, isBlockedWalletAddress } from '../services/payment-watcher.js';
+import {
+  createWalletChallenge,
+  isValidWalletAddress,
+  normalizeWalletAddress,
+  verifyWalletOwnership,
+} from '../services/wallet-verify.js';
 
 export const customerRouter = Router();
 
@@ -49,6 +62,15 @@ const credentialsSchema = z.object({
 });
 
 const walletSchema = z.object({
+  chain: z.enum(['sui', 'ethereum', 'base']),
+  address: z.string().trim().min(10).max(120),
+  // The challenge the wallet signed: the raw nonce from /wallets/challenge and
+  // the wallet's signature over the message that challenge carried.
+  challenge: z.string().min(1).max(200),
+  signature: z.string().min(1).max(2000),
+});
+
+const walletChallengeSchema = z.object({
   chain: z.enum(['sui', 'ethereum', 'base']),
   address: z.string().trim().min(10).max(120),
 });
@@ -85,23 +107,18 @@ function current(req: Request): CustomerSession {
 }
 
 /**
- * Normalize an address for storage. EVM addresses are case-insensitive and are
- * lowercased so sender matching cannot miss on checksum casing; Sui addresses
- * are already lowercase hex.
+ * Validate and normalize a wallet address strictly for its chain.
+ * @param chain - the chain as supplied.
  * @param address - the address as supplied.
- * @returns the normalized address.
+ * @returns the stored form, or null when the address is not valid for the chain.
  */
-function normalizeAddress(chain: string, address: string): string {
-  /*
-    Stored in the form the payment watcher compares against.
-
-    A Sui address written without its leading zeros is the same address as the
-    66-character one, and storing whichever spelling the customer pasted would
-    leave their payments matching nothing. EVM addresses are fixed width, so
-    case folding is the whole of it there.
-  */
-  if (chain === 'sui') return normalizeSuiAddress(address);
-  return address.trim().toLowerCase();
+function validStoredAddress(chain: string, address: string): string | null {
+  // Strict per-chain shapes live in one place (wallet-verify), so the routes
+  // and the payment watcher can never drift apart: a 40-hex EVM address is
+  // rejected under chain 'sui' rather than zero-padded into an address that
+  // belongs to nobody.
+  if (!isValidWalletAddress(chain, address)) return null;
+  return normalizeWalletAddress(chain, address);
 }
 
 customerRouter.post('/signup', (req: Request, res: Response) => {
@@ -110,18 +127,38 @@ customerRouter.post('/signup', (req: Request, res: Response) => {
     res.status(400).json({ error: { message: `A valid email and a password of at least ${String(MIN_PASSWORD_LENGTH)} characters are required` } });
     return;
   }
+  /*
+    Signup is fail-closed on mail. The emailed verification link IS the way an
+    account becomes useful — wallets and API keys wait for it, and so does the
+    password-reset flow — so a gateway that cannot send mail must not quietly
+    create an account that opens nothing. Whether a transport is configured is
+    exactly the check the mailer itself makes, asked BEFORE any row is created;
+    a half-configured transport (e.g. SMTP_PORT set but nonsense) counts as
+    unconfigured rather than crashing the route.
+  */
+  const origin = portalOrigin();
+  let mailReady = true;
+  try {
+    mailReady = mailConfig() !== null;
+  } catch {
+    mailReady = false;
+  }
+  if (origin === null || !mailReady) {
+    res.status(503).json({ error: { message: 'signup temporarily unavailable' } });
+    return;
+  }
   try {
     const customer = createCustomer(parsed.data.email, parsed.data.password);
     // The address has to prove itself before wallets or API keys move, and the
-    // proof rides the welcome mail as a path-form link. Mail is
-    // fire-and-forget: a slow or down SMTP host must not delay or fail a
-    // signup that already succeeded, and the portal banner plus its resend
-    // button remain the way in either way.
-    const origin = portalOrigin();
+    // proof rides the welcome mail as a path-form link. Mail stays
+    // fire-and-forget at the send step — a slow SMTP host must not hold the
+    // response — but the account that was just created is unverified, and the
+    // response carries no session: the client signs in after following the
+    // link, exactly as the shape below says.
     const issued = issueEmailVerification(customer.id);
-    const verifyUrl = origin === null || !issued.ok
-      ? null
-      : `${origin}/verify-email/${issued.verification.token}`;
+    const verifyUrl = issued.ok
+      ? `${origin}/verify-email/${issued.verification.token}`
+      : null;
     const access = mintHarnessAccess(customer.id);
     const harnessOriginUrl = harnessOrigin();
     const harnessAccessUrl = harnessOriginUrl === null
@@ -130,20 +167,68 @@ customerRouter.post('/signup', (req: Request, res: Response) => {
     if (verifyUrl !== null) {
       void sendSignupMail(customer.email, verifyUrl, harnessAccessUrl ?? null).catch(() => undefined);
     }
-    res.status(201).json({
-      token: createCustomerSession(customer.id),
-      email: customer.email,
-      harnessAccessUrl,
-    });
+    res.status(201).json({ email: customer.email, verificationRequired: true });
   } catch (error) {
     const code = (error as { code?: string }).code;
     if (code === 'email_taken') {
-      res.status(409).json({ error: { message: 'An account with that email already exists' } });
+      // The duplicate answer carries the SAME body as the success answer: an
+      // endpoint that distinguishes them is a way to ask this gateway which of
+      // a list of addresses has an account here. The account that does own the
+      // address gets the verification mail via the password-reset flow, which
+      // already handles exactly this.
+      res.status(202).json({ email: normalizeEmail(parsed.data.email), verificationRequired: true });
       return;
     }
     throw error;
   }
 });
+
+// ── Brute-force throttle ──────────────────────────────────────────────────
+// The admin surface's per-account limiter (routes/auth.ts), ported to the
+// customer login and keyed on email+IP, so one host spraying many addresses
+// still locks and one address's typos do not follow its owner across networks.
+// In-memory and bounded for the same reasons the admin one is; a lockout is
+// never evicted mid-lock.
+const MAX_LOGIN_ATTEMPTS = 5;
+const LOGIN_LOCKOUT_MS = 15 * 60 * 1000;
+const MAX_TRACKED_LOGIN_KEYS = 1000;
+const loginAttempts = new Map<string, { count: number; lockedUntil: number }>();
+
+function loginKey(email: string, req: Request): string {
+  // req.ip honours TRUST_PROXY when the deployment sets it; the raw socket
+  // peer is the fallback. Same derivation the /v1 rate limiter uses.
+  const ip = req.ip ?? req.socket.remoteAddress ?? 'unknown';
+  return `${normalizeEmail(email)}|${ip}`;
+}
+
+function isLoginLocked(key: string): boolean {
+  const a = loginAttempts.get(key);
+  return !!a && a.lockedUntil > Date.now();
+}
+
+function recordLoginFailure(key: string): void {
+  const a = loginAttempts.get(key) ?? { count: 0, lockedUntil: 0 };
+  a.count++;
+  if (a.count >= MAX_LOGIN_ATTEMPTS) {
+    a.lockedUntil = Date.now() + LOGIN_LOCKOUT_MS;
+    a.count = 0;
+  }
+  loginAttempts.delete(key);
+  loginAttempts.set(key, a);
+  if (loginAttempts.size > MAX_TRACKED_LOGIN_KEYS) {
+    const oldest = loginAttempts.keys().next().value;
+    if (oldest !== undefined) {
+      const entry = loginAttempts.get(oldest);
+      loginAttempts.delete(oldest);
+      // Never evict an entry that is actively locked out.
+      if (entry && entry.lockedUntil > Date.now()) loginAttempts.set(oldest, entry);
+    }
+  }
+}
+
+function clearLoginFailures(key: string): void {
+  loginAttempts.delete(key);
+}
 
 customerRouter.post('/login', (req: Request, res: Response) => {
   const parsed = credentialsSchema.safeParse(req.body);
@@ -151,11 +236,18 @@ customerRouter.post('/login', (req: Request, res: Response) => {
     res.status(400).json({ error: { message: 'Email and password are required' } });
     return;
   }
+  const key = loginKey(parsed.data.email, req);
   const customer = verifyCustomer(parsed.data.email, parsed.data.password);
-  if (!customer) {
+  if (!customer || isLoginLocked(key)) {
+    // The answer is word-for-word the wrong-password answer whether the pair
+    // was wrong, the account is locked, or both — lock state must not be an
+    // oracle, and even a correct password waits out the lock. Only a genuine
+    // wrong pair counts toward the next lock.
+    if (!customer) recordLoginFailure(key);
     res.status(401).json({ error: { message: 'Invalid email or password' } });
     return;
   }
+  clearLoginFailures(key);
   res.json({ token: createCustomerSession(customer.id), email: customer.email });
 });
 
@@ -317,7 +409,34 @@ customerRouter.get('/wallets', requireCustomer, (req: Request, res: Response) =>
   res.json(rows.map(row => ({ id: row.id, chain: row.chain, address: row.address, createdAt: row.created_at })));
 });
 
-customerRouter.post('/wallets', requireCustomer, (req: Request, res: Response) => {
+// Proving a wallet is yours is a two-step exchange, like email verification:
+// ask for a one-time challenge bound to your account, your chain and the exact
+// address, sign the message it carries with the wallet's own key, and attach
+// with both. The nonce is single-use and dies in ten minutes.
+customerRouter.post('/wallets/challenge', requireCustomer, (req: Request, res: Response) => {
+  if (!current(req).emailVerified) {
+    res.status(403).json({ error: { message: 'Verify your email before registering a wallet' } });
+    return;
+  }
+  const parsed = walletChallengeSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: { message: 'A chain and a wallet address are required' } });
+    return;
+  }
+  const address = validStoredAddress(parsed.data.chain, parsed.data.address);
+  if (address === null) {
+    res.status(400).json({ error: { message: `That is not a valid ${parsed.data.chain} address` } });
+    return;
+  }
+  if (isBlockedWalletAddress(address)) {
+    res.status(403).json({ error: { message: 'This wallet address is not accepted by this gateway' } });
+    return;
+  }
+  const challenge = createWalletChallenge(current(req).id, parsed.data.chain, address);
+  res.json({ nonce: challenge.nonce, message: challenge.message, expiresAtMs: challenge.expiresAtMs });
+});
+
+customerRouter.post('/wallets', requireCustomer, async (req: Request, res: Response) => {
   // Money moves against wallets, so an unverified address — which is only a
   // string someone typed at signup — cannot register one.
   if (!current(req).emailVerified) {
@@ -326,10 +445,40 @@ customerRouter.post('/wallets', requireCustomer, (req: Request, res: Response) =
   }
   const parsed = walletSchema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: { message: 'A chain and a wallet address are required' } });
+    res.status(400).json({ error: { message: 'A chain, a wallet address, a challenge and a signature are required' } });
     return;
   }
-  const address = normalizeAddress(parsed.data.chain, parsed.data.address);
+  const address = validStoredAddress(parsed.data.chain, parsed.data.address);
+  if (address === null) {
+    res.status(400).json({ error: { message: `That is not a valid ${parsed.data.chain} address` } });
+    return;
+  }
+  // An address on the blocklist — the operator's refuse-list, or the treasury
+  // itself — never attaches, however well it signs.
+  if (isBlockedWalletAddress(address)) {
+    res.status(403).json({ error: { message: 'This wallet address is not accepted by this gateway' } });
+    return;
+  }
+  const verified = await verifyWalletOwnership(
+    current(req).id,
+    parsed.data.chain,
+    address,
+    parsed.data.challenge,
+    parsed.data.signature,
+  );
+  if (!verified.ok) {
+    // Both refusals read the same: an expired, reused, or mismatched challenge
+    // and a wrong signature all get "start the challenge again", and the
+    // challenge itself is burned either way.
+    res.status(400).json({
+      error: {
+        message: verified.failure === 'invalid_challenge'
+          ? 'This wallet challenge is not valid or has expired. Ask for a new one and sign again.'
+          : 'The wallet signature did not verify. Sign the exact challenge message with the wallet\'s own key and try again.',
+      },
+    });
+    return;
+  }
   try {
     const info = getDb().prepare(
       'INSERT INTO customer_wallets (customer_id, chain, address) VALUES (?, ?, ?)',
@@ -486,8 +635,20 @@ function portalOrigin(): string | null {
   }
 }
 
+// An account holds at most a handful of live harness tokens (the cap lives in
+// the service), and can see and revoke each one — minting never revokes an
+// older token on its own: that is the holder's explicit act.
 customerRouter.post('/harness-access', requireCustomer, (req: Request, res: Response) => {
-  const access = mintHarnessAccess(current(req).id);
+  let access;
+  try {
+    access = mintHarnessAccess(current(req).id);
+  } catch (error) {
+    if ((error as { code?: string }).code === 'harness_token_limit') {
+      res.status(409).json({ error: { message: 'harness token limit reached' } });
+      return;
+    }
+    throw error;
+  }
   const origin = harnessOrigin();
   res.json({
     token: access.token,
@@ -496,9 +657,37 @@ customerRouter.post('/harness-access', requireCustomer, (req: Request, res: Resp
   });
 });
 
+customerRouter.get('/harness-access', requireCustomer, (req: Request, res: Response) => {
+  res.json(listHarnessAccess(current(req).id));
+});
+
+customerRouter.delete('/harness-access/:id', requireCustomer, (req: Request, res: Response) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) {
+    res.status(400).json({ error: { message: 'Invalid access token id' } });
+    return;
+  }
+  // The customer_id in the WHERE is the whole gate: another account's token
+  // id is indistinguishable from a nonexistent one.
+  if (!revokeHarnessAccess(current(req).id, id)) {
+    res.status(404).json({ error: { message: 'Access token not found' } });
+    return;
+  }
+  res.json({ success: true });
+});
+
 customerRouter.post('/harness-access/email', requireCustomer, async (req: Request, res: Response) => {
   const customer = current(req);
-  const access = mintHarnessAccess(customer.id);
+  let access;
+  try {
+    access = mintHarnessAccess(customer.id);
+  } catch (error) {
+    if ((error as { code?: string }).code === 'harness_token_limit') {
+      res.status(409).json({ error: { message: 'harness token limit reached' } });
+      return;
+    }
+    throw error;
+  }
   const origin = harnessOrigin();
   if (origin === null) {
     res.status(503).json({ error: { message: 'The hosted harness is not connected to this gateway yet' } });
@@ -522,5 +711,7 @@ customerRouter.post('/harness-verify', (req: Request, res: Response) => {
     res.status(401).json({ ok: false, error: { message: 'This access link is not valid. Open harness access again from your account.' } });
     return;
   }
-  res.json({ ok: true, email: account.email });
+  // Nothing but "this token is live". The harness holds no account store and
+  // needs no address; the account's email rides no unauthenticated endpoint.
+  res.json({ ok: true });
 });

@@ -13,6 +13,8 @@ on:
 permissions:
   contents: read
   security-events: write
+  actions: read            # PR-context status report calls GET /actions/runs (schedule runs never hit it)
+  pull-requests: read      # PR analysis reads the PR diff for changed-file scoping
 
 jobs:
   audit-production:
