@@ -202,6 +202,12 @@ billingAdminRouter.delete('/customers/:id', (req: Request, res: Response) => {
   const remove = db.transaction(() => {
     db.prepare('DELETE FROM client_profile_usage WHERE profile_id IN (SELECT id FROM client_profiles WHERE customer_id = ?)').run(id);
     db.prepare('DELETE FROM client_profiles WHERE customer_id = ?').run(id);
+    db.prepare('DELETE FROM customer_invoices WHERE customer_id = ?').run(id);
+    db.prepare('DELETE FROM customer_harness_access WHERE customer_id = ?').run(id);
+    db.prepare('DELETE FROM customer_password_resets WHERE customer_id = ?').run(id);
+    db.prepare('DELETE FROM customer_email_verifications WHERE customer_id = ?').run(id);
+    db.prepare('DELETE FROM customer_wallet_challenges WHERE customer_id = ?').run(id);
+    db.prepare('DELETE FROM service_charges WHERE customer_id = ?').run(id);
     db.prepare('DELETE FROM billing_ledger WHERE customer_id = ?').run(id);
     db.prepare('DELETE FROM customer_wallets WHERE customer_id = ?').run(id);
     db.prepare('DELETE FROM customer_sessions WHERE customer_id = ?').run(id);

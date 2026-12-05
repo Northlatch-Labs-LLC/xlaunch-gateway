@@ -6,6 +6,7 @@ import type { ChatMessage, ChatToolCall, TokenUsage } from '@xlaunch-gateway/sha
 import { type RouteResult, type ResolvedChain, type ChainRow, routeRequest, resolveRoutingChain, resolveModelGroupCandidates, resolveStickyPreference, hasEnabledVisionModel, hasEnabledToolsModel, routingReserveTokens } from '../services/router.js';
 import { getDb } from '../db/index.js';
 import { resolveAuth, prependSystemPrompt, type ResolvedAuth } from '../lib/system-prompt.js';
+import { validateSession } from '../services/auth.js';
 import { exceededCap, type CapStatus } from '../services/client-profile-quota.js';
 import { outOfCredit } from '../services/billing.js';
 import { contentToString, messageHasImage, normalizeOutboundContent, sanitizeResponse, truncateMessagesForGithub } from '../lib/content.js';
@@ -53,13 +54,30 @@ function isAutoModel(modelId: string | undefined): boolean {
 // for existing importers (anthropic, gemini, mcp, ollama, status, url-tokens).
 export { timingSafeStringEqual } from '../lib/system-prompt.js';
 
+// Shared inference credential resolver for /v1 surfaces: accepts the unified
+// key or an enabled client-profile key in Authorization / x-api-key /
+// x-goog-api-key, OR an active operator dashboard session explicitly presented
+// via `X-Dashboard-Token` (so the web Playground can run without unlocking the
+// unified key on disk/memory). Sending a dashboard token in `Authorization:
+// Bearer` alone is still rejected to preserve the /api vs /v1 boundary.
+export function resolveInferenceOrDashboardSession(req: Request): ResolvedAuth | null {
+  const apiAuth = resolveAuth(extractApiToken(req));
+  if (apiAuth) return apiAuth;
+  const dashHeader = req.headers['x-dashboard-token'];
+  const dashToken = (Array.isArray(dashHeader) ? dashHeader[0] : dashHeader)?.trim();
+  if (dashToken && validateSession(dashToken)) {
+    return { kind: 'unified', systemPrompt: null };
+  }
+  return null;
+}
+
 // Shared auth gate for the /v1 inference endpoints (#411): accepts the unified
-// key (default behavior, no enforced prompt) or an enabled client-profile key
-// (which may carry a server-enforced system prompt). Profile keys are ONLY
-// valid here — never on the /api dashboard surface. Writes the 401 itself so
+// key (default behavior, no enforced prompt), an enabled client-profile key
+// (which may carry a server-enforced system prompt), or an explicit operator
+// `X-Dashboard-Token` session for the Playground. Writes the 401 itself so
 // call sites can simply bail on null.
 function requireInferenceAuth(req: Request, res: Response): ResolvedAuth | null {
-  const auth = resolveAuth(extractApiToken(req));
+  const auth = resolveInferenceOrDashboardSession(req);
   if (!auth) {
     res.status(401).json({ error: { message: 'Invalid API key', type: 'authentication_error' } });
     return null;

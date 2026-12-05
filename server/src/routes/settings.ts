@@ -367,6 +367,25 @@ settingsRouter.put('/guardrails', (req: Request, res: Response) => {
   });
 });
 
+function maskUnifiedKey(key: string): string {
+  if (key.length < 18) return '••••••••••••';
+  return `${key.slice(0, 13)}${'•'.repeat(24)}${key.slice(-4)}`;
+}
+
+// Non-secret unified key metadata for dashboard pages (masked preview +
+// publicUrl). Desktop loopback installs also receive the key directly so they
+// never need a password prompt; web sessions always unlock via step-up auth on
+// GET /api/settings/api-key.
+settingsRouter.get('/api-key/meta', (req: Request, res: Response) => {
+  const raw = getUnifiedApiKey();
+  const publicUrl = loadConfig().publicUrl;
+  res.json({
+    maskedKey: maskUnifiedKey(raw),
+    publicUrl,
+    ...(skipsReauth(req) ? { apiKey: raw } : {}),
+  });
+});
+
 // Get the unified API key. Step-up protected: the session alone is not enough
 // to read the credential every inference client authenticates with (the same
 // proof reading ONE provider key demands). Desktop builds skip re-auth only
@@ -384,7 +403,7 @@ settingsRouter.get('/api-key', (req: Request, res: Response) => {
 settingsRouter.post('/api-key/regenerate', (req: Request, res: Response) => {
   if (!skipsReauth(req) && !requireReauth(req, res, 'regenerate the unified API key')) return;
   const newKey = regenerateUnifiedKey();
-  res.json({ apiKey: newKey });
+  res.json({ apiKey: newKey, publicUrl: loadConfig().publicUrl });
 });
 
 // Get the proxy settings

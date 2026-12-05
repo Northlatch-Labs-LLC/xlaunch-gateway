@@ -482,10 +482,32 @@ function word(data: string, index: number): bigint {
 }
 
 /**
- * Poll one EVM chain for USDC transfers into the treasury address, using the
- * ERC-20 Transfer log topic filtered by recipient and an independent block cursor.
+ * Built-in public RPC fallback pools for default public endpoints only.
+ * Custom operator URLs (and test endpoints) never fall back silently to third-party nodes.
  */
-async function pollSingleEvmChain(params: {
+const PUBLIC_EVM_RPC_FALLBACKS: Record<'ethereum' | 'base', { defaultUrls: string[]; pool: string[] }> = {
+  base: {
+    defaultUrls: ['https://mainnet.base.org', 'https://base-rpc.publicnode.com'],
+    pool: ['https://base-rpc.publicnode.com', 'https://base.llamarpc.com', 'https://1rpc.io/base'],
+  },
+  ethereum: {
+    defaultUrls: ['https://ethereum-rpc.publicnode.com'],
+    pool: ['https://eth.llamarpc.com', 'https://1rpc.io/eth'],
+  },
+};
+
+function candidateEvmRpcUrls(chain: 'ethereum' | 'base', configuredUrl: string): string[] {
+  const normalized = configuredUrl.trim().replace(/\/+$/, '');
+  const entry = PUBLIC_EVM_RPC_FALLBACKS[chain];
+  if (!entry.defaultUrls.includes(normalized)) return [configuredUrl];
+  const seen = new Set<string>([configuredUrl]);
+  for (const alt of entry.pool) {
+    if (alt !== normalized) seen.add(alt);
+  }
+  return [...seen];
+}
+
+async function pollEvmRpcEndpoint(params: {
   chain: 'ethereum' | 'base';
   treasury: string;
   rpcUrl: string;
@@ -542,6 +564,37 @@ async function pollSingleEvmChain(params: {
   setSetting(params.cursorKey, to.toString());
   void USDC_DECIMALS;
   return recorded;
+}
+
+/**
+ * Poll one EVM chain for USDC transfers into the treasury address, using the
+ * ERC-20 Transfer log topic filtered by recipient and an independent block cursor.
+ * When using a default public endpoint, transient 429/5xx responses fail over
+ * cleanly across the public fallback RPC pool.
+ */
+async function pollSingleEvmChain(params: {
+  chain: 'ethereum' | 'base';
+  treasury: string;
+  rpcUrl: string;
+  usdcContract: string;
+  cursorKey: string;
+}): Promise<number> {
+  const candidates = candidateEvmRpcUrls(params.chain, params.rpcUrl);
+  let lastError: unknown;
+  for (let i = 0; i < candidates.length; i += 1) {
+    const url = candidates[i]!;
+    try {
+      return await pollEvmRpcEndpoint({ ...params, rpcUrl: url });
+    } catch (error) {
+      lastError = error;
+      const msg = error instanceof Error ? error.message : String(error);
+      if (i + 1 < candidates.length && /429|5\d\d|timeout|fetch failed|abort/i.test(msg)) {
+        continue;
+      }
+      throw error;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }
 
 /**

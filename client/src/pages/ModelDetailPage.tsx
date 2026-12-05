@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from 'react-router-dom'
 import { ChevronLeft, Merge, Save, Split, Trash2 } from 'lucide-react'
 import { useI18n } from '@/i18n'
 import { apiFetch } from '@/lib/api'
+import { useUnifiedKeyMeta } from '@/lib/unified-key'
 import { addAlias, aliasesFor, removeAlias } from '@/lib/alias-merge'
 import { Button } from '@/components/ui/button'
 import { ConfirmButton } from '@/components/confirm-button'
@@ -70,10 +71,7 @@ export default function ModelDetailPage() {
     queryKey: ['fallback', 'routing'],
     queryFn: () => apiFetch('/api/fallback/routing'),
   })
-  const { data: keyData } = useQuery<{ apiKey: string }>({
-    queryKey: ['unified-key'],
-    queryFn: () => apiFetch('/api/settings/api-key'),
-  })
+  const { apiKey: unlockedUnifiedKey, publicUrl } = useUnifiedKeyMeta()
   const { data: unify } = useQuery<{ enabled: boolean; overrides: UnifyOverrides }>({
     queryKey: ['unify'],
     queryFn: () => apiFetch('/api/settings/unify'),
@@ -209,8 +207,8 @@ export default function ModelDetailPage() {
   // #790: the aliases merged INTO this group. Every edit is expressed against
   // the full overrides list (see lib/alias-merge) — the visible rows are only
   // this group's slice, so editing by row position would hit other groups.
-  const merges = useMemo(() => unify?.overrides.merges ?? [], [unify])
-  const groupAliases = useMemo(() => aliasesFor(merges, label), [merges, label])
+  const merges = unify?.overrides.merges ?? []
+  const groupAliases = aliasesFor(merges, label)
   const submitAlias = () => {
     if (!aliasInput.trim()) return
     mergeMutation.mutate(addAlias(merges, label, aliasInput))
@@ -218,11 +216,13 @@ export default function ModelDetailPage() {
 
   // A ready-to-run request referencing this model by its unified id, so it fails
   // over across every provider above. Same base-URL derivation as the Keys page.
-  const baseUrl = import.meta.env.DEV
-    ? `http://${window.location.hostname}:${__SERVER_PORT__}/v1`
-    : `${window.location.origin}/v1`
+  const baseUrl = publicUrl
+    ? `${publicUrl}/v1`
+    : import.meta.env.DEV
+      ? `http://${window.location.hostname}:${__SERVER_PORT__}/v1`
+      : `${window.location.origin}/v1`
   const snippet = `curl ${baseUrl}/chat/completions \\
-  -H "Authorization: Bearer ${keyData?.apiKey || 'YOUR_API_KEY'}" \\
+  -H "Authorization: Bearer ${unlockedUnifiedKey || 'YOUR_API_KEY'}" \\
   -H "Content-Type: application/json" \\
   -d '{
     "model": "${canonicalId}",
@@ -410,7 +410,12 @@ function ProviderSettingsRow({
     tpmLimit, tpdLimit, supportsVision, supportsTools, enabled])
 
   const [form, setForm] = useState(() => modelSettingsForm(source))
-  useEffect(() => setForm(modelSettingsForm(source)), [modelDbId, source])
+  const sourceSignature = JSON.stringify([modelDbId, source])
+  const [trackedSignature, setTrackedSignature] = useState(sourceSignature)
+  if (trackedSignature !== sourceSignature) {
+    setTrackedSignature(sourceSignature)
+    setForm(modelSettingsForm(source))
+  }
   const setField = <K extends keyof typeof form>(key: K, value: typeof form[K]) =>
     setForm(current => ({ ...current, [key]: value }))
 

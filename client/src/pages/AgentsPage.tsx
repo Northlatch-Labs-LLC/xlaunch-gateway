@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { CheckCircle2, ExternalLink } from 'lucide-react'
 import { apiFetch } from '@/lib/api'
 import { useI18n } from '@/i18n'
@@ -8,6 +8,8 @@ import { CopyButton } from '@/components/copy-button'
 import { AgentIcon } from '@/components/agent-icons'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
+import { ReauthDialog } from '@/components/keys/reauth-dialog'
+import { unlockUnifiedKey, useUnifiedKeyMeta } from '@/lib/unified-key'
 import {
   Card,
   CardAction,
@@ -22,10 +24,6 @@ interface ClientAnalytics {
   clientAgent: string
   requests: number
   lastSeenAt: string | null
-}
-
-interface KeyResponse {
-  apiKey: string
 }
 
 const analyticsIds: Record<string, string> = {
@@ -46,34 +44,30 @@ const analyticsIds: Record<string, string> = {
   cursor: 'cursor',
 }
 
-function masked(value: string): string {
-  if (value.length < 12) return '••••••••'
-  return `${value.slice(0, 8)}${'•'.repeat(12)}${value.slice(-4)}`
-}
-
 export default function AgentsPage() {
   const { t } = useI18n()
+  const queryClient = useQueryClient()
   const [revealKey, setRevealKey] = useState(false)
-  const { data: keyData } = useQuery<KeyResponse>({
-    queryKey: ['api-key'],
-    queryFn: () => apiFetch('/api/settings/api-key'),
-  })
+  const [reauthOpen, setReauthOpen] = useState(false)
+  const { apiKey, maskedKey, publicUrl } = useUnifiedKeyMeta()
   const { data: byClient = [] } = useQuery<ClientAnalytics[]>({
     queryKey: ['analytics', 'by-client', '30d'],
     queryFn: () => apiFetch('/api/analytics/by-client?range=30d'),
   })
   // "Seen recently" means traffic within the last 7 days, not merely any row
   // in the fetched 30-day window.
-  const seenCutoff = Date.now() - 7 * 24 * 60 * 60 * 1000
+  const [seenCutoff] = useState(() => Date.now() - 7 * 24 * 60 * 60 * 1000)
   const seen = new Map(byClient
     .filter(row => row.lastSeenAt && Date.parse(row.lastSeenAt) >= seenCutoff)
     .map(row => [row.clientAgent, row]))
-  const origin = import.meta.env.DEV
-    ? `http://${window.location.hostname}:${__SERVER_PORT__}`
-    : window.location.origin
-  const shownKey = keyData?.apiKey
-    ? (revealKey ? keyData.apiKey : masked(keyData.apiKey))
-    : '…'
+  const origin = publicUrl
+    ? publicUrl
+    : import.meta.env.DEV
+      ? `http://${window.location.hostname}:${__SERVER_PORT__}`
+      : window.location.origin
+  const shownKey = revealKey && apiKey
+    ? apiKey
+    : (maskedKey || '…')
 
   return (
     <div>
@@ -81,8 +75,20 @@ export default function AgentsPage() {
         title={t('agents.title')}
         description={t('agents.description')}
         actions={
-          <Button variant="outline" size="sm" onClick={() => setRevealKey(value => !value)}>
-            {revealKey ? t('common.hide') : t('common.show')} {t('agents.apiKey')}
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              if (revealKey) {
+                setRevealKey(false)
+              } else if (apiKey) {
+                setRevealKey(true)
+              } else {
+                setReauthOpen(true)
+              }
+            }}
+          >
+            {revealKey && apiKey ? t('common.hide') : t('common.show')} {t('agents.apiKey')}
           </Button>
         }
       />
@@ -113,7 +119,7 @@ export default function AgentsPage() {
           const endpoint = tool.baseUrlSupport === 'root' ? origin : `${origin}/v1`
           // The copied snippet is pasted into config files — keep it
           // locale-independent.
-          const realConnection = `BASE_URL=${endpoint}\nAPI_KEY=${keyData?.apiKey ?? '<unified-key>'}`
+          const realConnection = `BASE_URL=${endpoint}\nAPI_KEY=${apiKey ?? '<YOUR_API_KEY>'}`
           const shownConnection = `BASE_URL=${endpoint}\nAPI_KEY=${shownKey}`
           // What the tool actually is, in one plain sentence. `t` echoes the
           // key back when neither the active locale nor English defines it, so
@@ -178,6 +184,19 @@ export default function AgentsPage() {
           )
         })}
       </div>
+
+      {reauthOpen && (
+        <ReauthDialog
+          title={t('keys.unifiedKey')}
+          confirmLabel={t('keys.showKey')}
+          action={async password => {
+            await unlockUnifiedKey(queryClient, password)
+            setRevealKey(true)
+          }}
+          onSuccess={() => setReauthOpen(false)}
+          onOpenChange={setReauthOpen}
+        />
+      )}
     </div>
   )
 }

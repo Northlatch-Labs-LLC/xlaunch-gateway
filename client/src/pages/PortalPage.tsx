@@ -445,6 +445,10 @@ function SignedIn({ onSignedOut }: { onSignedOut: () => void }) {
   const [keyName, setKeyName] = useState('')
   const [newKey, setNewKey] = useState<string | null>(null)
   const [mintedHarness, setMintedHarness] = useState<HarnessMinted | null>(null)
+  const [invoicesExpanded, setInvoicesExpanded] = useState(false)
+  const [ledgerCollapsed, setLedgerCollapsed] = useState(false)
+  const [ledgerExpanded, setLedgerExpanded] = useState(false)
+  const [ledgerFilter, setLedgerFilter] = useState<'all' | 'credit' | 'debit'>('all')
 
   const search = new URLSearchParams(location.search)
   const checkoutParam = search.get('checkout')
@@ -781,9 +785,23 @@ function SignedIn({ onSignedOut }: { onSignedOut: () => void }) {
 
                 {invoices.length > 0 && (
                   <div className="space-y-2 border-t pt-4">
-                    <p className="text-xs font-medium">{t('portal.npInvoicesTitle')}</p>
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-medium">{t('portal.npInvoicesTitle')}</p>
+                      {invoices.length > 5 && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="xs"
+                          onClick={() => setInvoicesExpanded(prev => !prev)}
+                        >
+                          {invoicesExpanded
+                            ? t('portal.invoicesCollapse')
+                            : t('portal.invoicesExpandAll', { count: String(invoices.length) })}
+                        </Button>
+                      )}
+                    </div>
                     <ul className="divide-y">
-                      {invoices.slice(0, 6).map(inv => (
+                      {(invoicesExpanded ? invoices : invoices.slice(0, 5)).map(inv => (
                         <li key={inv.orderId} className="flex flex-wrap items-center gap-2.5 py-2 text-xs">
                           <code className="font-mono text-[11px] text-muted-foreground">{inv.orderId}</code>
                           <span className="font-medium tabular-nums">{formatUsd(inv.usdMicros)}</span>
@@ -1022,29 +1040,90 @@ function SignedIn({ onSignedOut }: { onSignedOut: () => void }) {
           </div>
         </Panel>
 
-        <Panel title={t('portal.statement')} description={t('portal.statementDesc')}>
+        <Panel
+          title={t('portal.statement')}
+          description={t('portal.statementDesc')}
+          badge={
+            ledger?.entries.length
+              ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  onClick={() => setLedgerCollapsed(prev => !prev)}
+                >
+                  {ledgerCollapsed ? t('portal.showSection') : t('portal.hideSection')}
+                </Button>
+              )
+              : undefined
+          }
+        >
           {!ledger?.entries.length
             ? <p className="text-xs text-muted-foreground">{t('portal.noActivity')}</p>
-            : (
-              <ul className="divide-y">
-                {ledger.entries.map(entry => (
-                  <li key={entry.id} className="flex items-center gap-3 py-2.5 text-xs">
-                    <span className="text-muted-foreground w-36 shrink-0">{entry.createdAt}</span>
-                    <span className="flex-1 truncate">
-                      {entry.reason}
-                      {entry.inputTokens + entry.outputTokens > 0 && (
-                        <span className="text-muted-foreground">
-                          {' '}({(entry.inputTokens + entry.outputTokens).toLocaleString()} {t('portal.tokens')})
-                        </span>
+            : ledgerCollapsed
+              ? null
+              : (() => {
+                const filtered = ledgerFilter === 'all'
+                  ? ledger.entries
+                  : ledger.entries.filter(e => e.kind === ledgerFilter)
+                const visible = ledgerExpanded ? filtered : filtered.slice(0, 8)
+                return (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1" role="group" aria-label={t('portal.statement')}>
+                        {(['all', 'credit', 'debit'] as const).map(kind => (
+                          <button
+                            key={kind}
+                            type="button"
+                            onClick={() => setLedgerFilter(kind)}
+                            className={`rounded-md border px-2 py-0.5 text-[11px] transition-colors ${
+                              ledgerFilter === kind
+                                ? 'border-foreground bg-foreground text-background font-medium'
+                                : 'bg-muted/40 text-muted-foreground hover:text-foreground'
+                            }`}
+                          >
+                            {kind === 'all'
+                              ? t('portal.filterAll')
+                              : kind === 'credit'
+                                ? t('portal.filterCredits')
+                                : t('portal.filterDebits')}
+                          </button>
+                        ))}
+                      </div>
+                      {filtered.length > 8 && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="xs"
+                          onClick={() => setLedgerExpanded(prev => !prev)}
+                        >
+                          {ledgerExpanded
+                            ? t('portal.invoicesCollapse')
+                            : t('portal.invoicesExpandAll', { count: String(filtered.length) })}
+                        </Button>
                       )}
-                    </span>
-                    <span className={`font-medium tabular-nums ${entry.kind === 'credit' ? 'text-emerald-600 dark:text-emerald-400' : ''}`}>
-                      {entry.kind === 'credit' ? '+' : '−'}{formatUsd(entry.usdMicros)}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
+                    </div>
+                    <ul className="divide-y">
+                      {visible.map(entry => (
+                        <li key={entry.id} className="flex items-center gap-3 py-2.5 text-xs">
+                          <span className="text-muted-foreground w-36 shrink-0 tabular-nums">{entry.createdAt}</span>
+                          <span className="flex-1 truncate">
+                            {entry.reason}
+                            {entry.inputTokens + entry.outputTokens > 0 && (
+                              <span className="text-muted-foreground">
+                                {' '}({(entry.inputTokens + entry.outputTokens).toLocaleString()} {t('portal.tokens')})
+                              </span>
+                            )}
+                          </span>
+                          <span className={`font-medium tabular-nums ${entry.kind === 'credit' ? 'text-emerald-600 dark:text-emerald-400' : ''}`}>
+                            {entry.kind === 'credit' ? '+' : '−'}{formatUsd(entry.usdMicros)}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )
+              })()}
         </Panel>
       </div>
     </div>

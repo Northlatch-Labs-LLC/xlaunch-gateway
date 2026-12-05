@@ -11,7 +11,7 @@ import type {
 } from '@xlaunch-gateway/shared/types.js';
 import { routeRequest, hasEnabledVisionModel, hasEnabledToolsModel, resolveStickyPreference, routingReserveTokens, resolveModelGroupCandidates, type RouteResult, type ChainRow } from '../services/router.js';
 import { getDb } from '../db/index.js';
-import { resolveAuth, prependSystemPrompt } from '../lib/system-prompt.js';
+import { prependSystemPrompt } from '../lib/system-prompt.js';
 import { isUnifyEnabled, getModelGroups, resolveRequestedIdForDispatch } from '../services/model-groups.js';
 import { contentToString, messageHasImage } from '../lib/content.js';
 import { resolveTaskType } from '../lib/task-type.js';
@@ -21,7 +21,7 @@ import { invalidToolArgumentsError, invalidToolCallReasons, isToolArgumentValida
 import { rescueInlineToolCalls, startsWithDialectMarker, couldBecomeDialectMarker, containsDialectMarker } from '../lib/tool-call-rescue.js';
 import {
   enforceSpendCap,
-  extractApiToken,
+  resolveInferenceOrDashboardSession,
   getRequestGroupId,
   getStickyModel,
   setStickyModel,
@@ -516,9 +516,10 @@ responsesRouter.post('/responses', async (req: Request, res: Response) => {
   const requestGroupId = getRequestGroupId(req);
   res.setHeader('X-Request-ID', requestGroupId);
 
-  // Same auth as the proxy (accepts Bearer or x-api-key): unified key, or a
-  // client-profile key carrying a server-enforced system prompt (#411).
-  const auth = resolveAuth(extractApiToken(req));
+  // Same auth as the proxy (accepts Bearer, x-api-key, or Playground
+  // X-Dashboard-Token): unified key, or a client-profile key carrying a
+  // server-enforced system prompt (#411).
+  const auth = resolveInferenceOrDashboardSession(req);
   if (!auth) {
     res.status(401).json({ error: { message: 'Invalid API key', type: 'authentication_error' } });
     return;
