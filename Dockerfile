@@ -19,7 +19,7 @@ COPY server/package.json ./server/
 COPY client/package.json ./client/
 COPY cli/package.json ./cli/
 
-RUN npm ci
+RUN npm ci && npm i --no-save
 
 FROM deps AS build
 WORKDIR /app
