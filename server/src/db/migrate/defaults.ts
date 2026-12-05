@@ -38,6 +38,7 @@ import * as passwordResetAndPlans from '../migrations/20260922_000001_password_r
 import * as serviceCharges from '../migrations/20260924_000001_service_charges.js';
 import * as harnessAccess from '../migrations/20260928_000001_harness_access.js';
 import * as emailVerification from '../migrations/20261001_000001_email_verification.js';
+import * as walletChallenges from '../migrations/20261205_000001_wallet_challenges.js';
 
 export interface MigrationModule {
   up(db: Db): void;
@@ -88,6 +89,7 @@ export const PASSWORD_RESET_AND_PLANS_FILENAME = '20260922_000001_password_reset
 export const SERVICE_CHARGES_FILENAME = '20260924_000001_service_charges.ts';
 export const HARNESS_ACCESS_FILENAME = '20260928_000001_harness_access.ts';
 export const EMAIL_VERIFICATION_FILENAME = '20261001_000001_email_verification.ts';
+export const WALLET_CHALLENGES_FILENAME = '20261205_000001_wallet_challenges.ts';
 
 export const DEFAULT_MIGRATIONS: readonly DefaultMigration[] = [
   { filename: LEGACY_BASELINE_FILENAME, module: legacyBaseline },
@@ -129,4 +131,5 @@ export const DEFAULT_MIGRATIONS: readonly DefaultMigration[] = [
   { filename: SERVICE_CHARGES_FILENAME, module: serviceCharges },
   { filename: HARNESS_ACCESS_FILENAME, module: harnessAccess },
   { filename: EMAIL_VERIFICATION_FILENAME, module: emailVerification },
+  { filename: WALLET_CHALLENGES_FILENAME, module: walletChallenges },
 ];

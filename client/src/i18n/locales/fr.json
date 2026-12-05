@@ -1048,6 +1048,7 @@
     "chainBase": "Base (USDC)",
     "chainEthereum": "Ethereum (USDC)",
     "walletAddress": "Adresse du portefeuille",
+    "walletNoProvider": "Aucun portefeuille capable de signer n'a été trouvé dans ce navigateur. Ouvrez le portail depuis un navigateur où l'extension de votre portefeuille est installée, puis réessayez.",
     "walletPlaceholder": "Collez l'adresse de votre portefeuille",
     "keys": "Clés API",
     "keysDesc": "Utilisez l'une de ces clés comme api_key OpenAI.",

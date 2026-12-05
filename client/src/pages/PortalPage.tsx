@@ -40,6 +40,62 @@ const PASSWORD_MIN = 10
 // The docs link in the slim portal header; same target as the landing's.
 const API_DOCS_URL = '/v1/docs'
 
+// Thrown by signWalletChallenge when this browser has no wallet that can sign;
+// the submit handler translates it, everything else surfaces server wording.
+const NO_WALLET = 'no-wallet'
+
+/** An EIP-1193 injected provider (MetaMask and friends). */
+interface Eip1193Provider {
+  request(args: { method: string; params?: unknown[] }): Promise<unknown>
+}
+
+/** The Sui wallet standard's personal-message feature, when one is injected. */
+interface SuiSignPersonalMessageFeature {
+  signPersonalMessage(args: {
+    message: string
+    account?: { address: string }
+  }): Promise<{ signature: string }>
+}
+
+/** UTF-8 bytes of the message, hex-encoded the way personal_sign takes data. */
+function utf8ToHex(message: string): string {
+  return `0x${Array.from(new TextEncoder().encode(message), b => b.toString(16).padStart(2, '0')).join('')}`
+}
+
+/** UTF-8 bytes of the message, base64 the way Sui wallets take a message. */
+function utf8ToBase64(message: string): string {
+  return btoa(String.fromCharCode(...new TextEncoder().encode(message)))
+}
+
+/**
+ * Have the browser's injected wallet sign the wallet-ownership challenge. The
+ * gateway hands down the exact message it verifies, so these bytes leave the
+ * tab untouched: EVM wallets sign UTF-8 over personal_sign, Sui wallets sign a
+ * personal message per the Sui standard.
+ * @param chain - the chain the wallet is on.
+ * @param address - the address being attached.
+ * @param message - the exact challenge message from the gateway.
+ * @returns the wallet's signature.
+ */
+async function signWalletChallenge(chain: string, address: string, message: string): Promise<string> {
+  const injected = window as unknown as {
+    ethereum?: Eip1193Provider
+    suiWallet?: { features?: Record<string, SuiSignPersonalMessageFeature> }
+  }
+  if (chain === 'sui') {
+    const feature = injected.suiWallet?.features?.['sui:signPersonalMessage']
+    if (!feature) throw new Error(NO_WALLET)
+    const signed = await feature.signPersonalMessage({ message: utf8ToBase64(message), account: { address } })
+    return signed.signature
+  }
+  if (!injected.ethereum) throw new Error(NO_WALLET)
+  const signature = await injected.ethereum.request({
+    method: 'personal_sign',
+    params: [utf8ToHex(message), address],
+  })
+  return String(signature)
+}
+
 interface Account {
   email: string
   emailVerified: boolean
@@ -264,9 +320,31 @@ function SignedIn({ onSignedOut }: { onSignedOut: () => void }) {
 
   const refresh = (keys: string[]) => keys.forEach(key => void queryClient.invalidateQueries({ queryKey: [key] }))
 
+  // Attaching a wallet is a two-step exchange with the gateway: ask for a
+  // one-time challenge, have the wallet sign it, and attach with both — proof
+  // the address is the customer's, not just a string they typed.
   const addWallet = useMutation({
-    mutationFn: () => customerFetch('/wallets', { method: 'POST', body: JSON.stringify({ chain, address: address.trim() }) }),
+    mutationFn: async () => {
+      const challenge = await customerFetch<{ nonce: string; message: string }>('/wallets/challenge', {
+        method: 'POST',
+        body: JSON.stringify({ chain, address: address.trim() }),
+      })
+      let signature: string
+      try {
+        signature = await signWalletChallenge(chain, address.trim(), challenge.message)
+      } catch (err) {
+        if (err instanceof Error && err.message === NO_WALLET) throw new Error(t('portal.walletNoProvider'))
+        throw err
+      }
+      return customerFetch('/wallets', {
+        method: 'POST',
+        body: JSON.stringify({ chain, address: address.trim(), challenge: challenge.nonce, signature }),
+      })
+    },
     onSuccess: () => { setAddress(''); refresh(['portal-wallets']) },
+    onError: (err: unknown) => {
+      toast.error(err instanceof Error && err.message ? err.message : t('portal.errorUnexpected'))
+    },
   })
   const removeWallet = useMutation({
     mutationFn: (id: number) => customerFetch(`/wallets/${String(id)}`, { method: 'DELETE' }),

@@ -11,6 +11,22 @@ import { createApp } from '../../app.js';
 import { initDb, getDb } from '../../db/index.js';
 import { up as accountsUp } from '../../db/migrations/20260908_000002_customer_accounts_and_billing.js';
 import { up as verificationUp } from '../../db/migrations/20261001_000001_email_verification.js';
+import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
+
+/** The EVM wallet this suite attaches once the account is verified. */
+const wallet = privateKeyToAccount(generatePrivateKey());
+
+/** Walk the challenge/signature exchange and attach the wallet. */
+async function attachWallet(app: Express, bearer: string) {
+  const challenge = await call(app, 'POST', '/customer-api/wallets/challenge', {
+    chain: 'base', address: wallet.address,
+  }, bearer);
+  expect(challenge.status).toBe(200);
+  const signature = await wallet.signMessage({ message: String(challenge.body?.message) });
+  return call(app, 'POST', '/customer-api/wallets', {
+    chain: 'base', address: wallet.address, challenge: challenge.body?.nonce, signature,
+  }, bearer);
+}
 
 const EMAIL = 'buyer@example.com';
 const PASSWORD = 'a-password-of-length';
@@ -96,7 +112,10 @@ describe('customer email verification', () => {
 
     const me = await call(app, 'GET', '/customer-api/me', undefined, session);
     expect(me.body?.emailVerified).toBe(true);
-    expect((await call(app, 'POST', '/customer-api/wallets', { chain: 'base', address: '0x' + 'a'.repeat(40) }, session)).status).toBe(201);
+    // The gate opens, but the wallet still has to prove itself: a signed
+    // challenge attaches it; a bare address is refused.
+    expect((await call(app, 'POST', '/customer-api/wallets', { chain: 'base', address: wallet.address }, session)).status).toBe(400);
+    expect((await attachWallet(app, session)).status).toBe(201);
     expect((await call(app, 'POST', '/customer-api/keys', { name: 'prod' }, session)).status).toBe(201);
 
     // Single use: the link that worked is dead the second time.

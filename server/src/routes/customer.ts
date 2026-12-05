@@ -36,7 +36,13 @@ import {
 } from '../services/mailer.js';
 import { createAdminRateLimiter } from '../middleware/rateLimit.js';
 import { balanceOf, ledgerFor, usdPerMillionTokens, billingEnabled } from '../services/billing.js';
-import { paymentConfig, normalizeSuiAddress } from '../services/payment-watcher.js';
+import { paymentConfig, isBlockedWalletAddress } from '../services/payment-watcher.js';
+import {
+  createWalletChallenge,
+  isValidWalletAddress,
+  normalizeWalletAddress,
+  verifyWalletOwnership,
+} from '../services/wallet-verify.js';
 
 export const customerRouter = Router();
 
@@ -49,6 +55,15 @@ const credentialsSchema = z.object({
 });
 
 const walletSchema = z.object({
+  chain: z.enum(['sui', 'ethereum', 'base']),
+  address: z.string().trim().min(10).max(120),
+  // The challenge the wallet signed: the raw nonce from /wallets/challenge and
+  // the wallet's signature over the message that challenge carried.
+  challenge: z.string().min(1).max(200),
+  signature: z.string().min(1).max(2000),
+});
+
+const walletChallengeSchema = z.object({
   chain: z.enum(['sui', 'ethereum', 'base']),
   address: z.string().trim().min(10).max(120),
 });
@@ -85,23 +100,18 @@ function current(req: Request): CustomerSession {
 }
 
 /**
- * Normalize an address for storage. EVM addresses are case-insensitive and are
- * lowercased so sender matching cannot miss on checksum casing; Sui addresses
- * are already lowercase hex.
+ * Validate and normalize a wallet address strictly for its chain.
+ * @param chain - the chain as supplied.
  * @param address - the address as supplied.
- * @returns the normalized address.
+ * @returns the stored form, or null when the address is not valid for the chain.
  */
-function normalizeAddress(chain: string, address: string): string {
-  /*
-    Stored in the form the payment watcher compares against.
-
-    A Sui address written without its leading zeros is the same address as the
-    66-character one, and storing whichever spelling the customer pasted would
-    leave their payments matching nothing. EVM addresses are fixed width, so
-    case folding is the whole of it there.
-  */
-  if (chain === 'sui') return normalizeSuiAddress(address);
-  return address.trim().toLowerCase();
+function validStoredAddress(chain: string, address: string): string | null {
+  // Strict per-chain shapes live in one place (wallet-verify), so the routes
+  // and the payment watcher can never drift apart: a 40-hex EVM address is
+  // rejected under chain 'sui' rather than zero-padded into an address that
+  // belongs to nobody.
+  if (!isValidWalletAddress(chain, address)) return null;
+  return normalizeWalletAddress(chain, address);
 }
 
 customerRouter.post('/signup', (req: Request, res: Response) => {
@@ -317,7 +327,34 @@ customerRouter.get('/wallets', requireCustomer, (req: Request, res: Response) =>
   res.json(rows.map(row => ({ id: row.id, chain: row.chain, address: row.address, createdAt: row.created_at })));
 });
 
-customerRouter.post('/wallets', requireCustomer, (req: Request, res: Response) => {
+// Proving a wallet is yours is a two-step exchange, like email verification:
+// ask for a one-time challenge bound to your account, your chain and the exact
+// address, sign the message it carries with the wallet's own key, and attach
+// with both. The nonce is single-use and dies in ten minutes.
+customerRouter.post('/wallets/challenge', requireCustomer, (req: Request, res: Response) => {
+  if (!current(req).emailVerified) {
+    res.status(403).json({ error: { message: 'Verify your email before registering a wallet' } });
+    return;
+  }
+  const parsed = walletChallengeSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: { message: 'A chain and a wallet address are required' } });
+    return;
+  }
+  const address = validStoredAddress(parsed.data.chain, parsed.data.address);
+  if (address === null) {
+    res.status(400).json({ error: { message: `That is not a valid ${parsed.data.chain} address` } });
+    return;
+  }
+  if (isBlockedWalletAddress(address)) {
+    res.status(403).json({ error: { message: 'This wallet address is not accepted by this gateway' } });
+    return;
+  }
+  const challenge = createWalletChallenge(current(req).id, parsed.data.chain, address);
+  res.json({ nonce: challenge.nonce, message: challenge.message, expiresAtMs: challenge.expiresAtMs });
+});
+
+customerRouter.post('/wallets', requireCustomer, async (req: Request, res: Response) => {
   // Money moves against wallets, so an unverified address — which is only a
   // string someone typed at signup — cannot register one.
   if (!current(req).emailVerified) {
@@ -326,10 +363,40 @@ customerRouter.post('/wallets', requireCustomer, (req: Request, res: Response) =
   }
   const parsed = walletSchema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: { message: 'A chain and a wallet address are required' } });
+    res.status(400).json({ error: { message: 'A chain, a wallet address, a challenge and a signature are required' } });
     return;
   }
-  const address = normalizeAddress(parsed.data.chain, parsed.data.address);
+  const address = validStoredAddress(parsed.data.chain, parsed.data.address);
+  if (address === null) {
+    res.status(400).json({ error: { message: `That is not a valid ${parsed.data.chain} address` } });
+    return;
+  }
+  // An address on the blocklist — the operator's refuse-list, or the treasury
+  // itself — never attaches, however well it signs.
+  if (isBlockedWalletAddress(address)) {
+    res.status(403).json({ error: { message: 'This wallet address is not accepted by this gateway' } });
+    return;
+  }
+  const verified = await verifyWalletOwnership(
+    current(req).id,
+    parsed.data.chain,
+    address,
+    parsed.data.challenge,
+    parsed.data.signature,
+  );
+  if (!verified.ok) {
+    // Both refusals read the same: an expired, reused, or mismatched challenge
+    // and a wrong signature all get "start the challenge again", and the
+    // challenge itself is burned either way.
+    res.status(400).json({
+      error: {
+        message: verified.failure === 'invalid_challenge'
+          ? 'This wallet challenge is not valid or has expired. Ask for a new one and sign again.'
+          : 'The wallet signature did not verify. Sign the exact challenge message with the wallet\'s own key and try again.',
+      },
+    });
+    return;
+  }
   try {
     const info = getDb().prepare(
       'INSERT INTO customer_wallets (customer_id, chain, address) VALUES (?, ?, ?)',

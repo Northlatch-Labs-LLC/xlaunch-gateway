@@ -110,8 +110,13 @@ For USDC you must supply an EVM RPC URL — there is no usable default. Any
 provider works. The USDC contract defaults to the canonical one for the chain.
 
 **Matching is by sender.** A customer registers the wallet they will pay from,
-in their portal. A transfer from an unregistered wallet is recorded with status
-`unmatched` and credits nobody, so watch that list.
+in their portal — and has to prove it owns the address first, by signing a
+one-time challenge with the wallet's own key. A transfer from an unregistered
+wallet is recorded with status `unmatched` and credits nobody, so watch that
+list. A transfer whose **sender is a treasury address** (or an address on the
+`WALLET_BLOCKLIST` env var) is likewise recorded as `unmatched` and never
+credited: money moving across the treasury by its owner is not a customer
+payment, however the rows are labelled.
 
 USDC credits one-to-one with dollars. SUI needs a rate you set by hand in
 *Pricing*; a rate of zero records SUI payments without crediting them, which is

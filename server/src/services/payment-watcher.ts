@@ -155,6 +155,65 @@ export function setPaymentConfig(patch: Partial<{
   if (patch.evmUsdc !== undefined) setSetting(KEYS.evmUsdc, patch.evmUsdc.trim().toLowerCase());
 }
 
+// ── Wallet blocklist ──────────────────────────────────────────────────────
+//
+// Addresses that may never be registered as a paying wallet, and whose
+// transfers into the treasury are never credited to anyone.
+//
+// Two sources, both checked at runtime:
+//   - WALLET_BLOCKLIST (comma-separated addresses, case-insensitive) — the
+//     operator's own refuse-list, normalized to stored form before matching.
+//   - The platform treasury addresses themselves. A transfer FROM the treasury
+//     INTO the treasury is the gateway's own money moving, not a customer
+//     payment; letting it credit the account that registered the treasury
+//     address turns bookkeeping into a self-funding loop. DEPLOY.md also
+//     documents that this treasury is shared with another gateway deployment,
+//     so its owner may move funds across it — those transfers must stay
+//     visible as 'unmatched' rows, but credit nobody on this gateway either.
+
+/**
+ * The wallet blocklist, in stored (normalized) form.
+ * @returns the set of blocked addresses.
+ */
+export function walletBlocklist(): Set<string> {
+  const blocked = new Set<string>();
+  const raw = process.env.WALLET_BLOCKLIST ?? '';
+  for (const entry of raw.split(',')) {
+    const trimmed = entry.trim();
+    if (trimmed.length === 0) continue;
+    blocked.add(normalizeBlocklistedAddress(trimmed));
+  }
+  const config = paymentConfig();
+  if (config.suiTreasury) blocked.add(normalizeSuiAddress(config.suiTreasury));
+  if (config.evmTreasury) blocked.add(normalizeBlocklistedAddress(config.evmTreasury));
+  return blocked;
+}
+
+/**
+ * Normalize an address the way the blocklist stores it. Addresses arrive
+ * already validated at the wallet routes, so this only has to fold case and
+ * pad the Sui short forms a settings field may still hold. An EVM address
+ * (40 hex) is fixed width — folding is the whole of it — and must never be
+ * zero-padded, which would turn it into a Sui spelling of nothing.
+ * @param address - the address as written in the environment or settings.
+ * @returns the address in stored form.
+ */
+function normalizeBlocklistedAddress(address: string): string {
+  const lowered = address.trim().toLowerCase();
+  if (/^0x[0-9a-f]{40}$/.test(lowered)) return lowered;
+  return normalizeSuiAddress(lowered);
+}
+
+/**
+ * Whether an address is refused everywhere: not registrable as a wallet, and
+ * never credited as a payment sender.
+ * @param address - an address in stored (normalized) form.
+ * @returns whether the blocklist names it.
+ */
+export function isBlockedWalletAddress(address: string): boolean {
+  return walletBlocklist().has(address);
+}
+
 /**
  * Convert an observed transfer to micro-dollars. USDC is taken at par; SUI
  * needs the operator's configured rate, and a rate of zero means SUI payments
@@ -192,9 +251,21 @@ export function recordTransfer(transfer: ObservedTransfer): boolean {
   const fromAddress = transfer.chain === 'sui'
     ? normalizeSuiAddress(transfer.fromAddress)
     : transfer.fromAddress.toLowerCase();
-  const wallet = db.prepare(
-    'SELECT customer_id FROM customer_wallets WHERE chain = ? AND address = ?',
-  ).get(transfer.chain, fromAddress) as { customer_id: number } | undefined;
+  /*
+    A sender on the blocklist — the treasury itself, or an address the operator
+    refuses — is credited by nobody. The transfer is still recorded as
+    'unmatched' so the money that reached the treasury stays visible in the
+    Payments received list; DEPLOY.md documents that the treasury is shared
+    with another gateway deployment, and a transfer whose sender IS the
+    treasury is exactly the shape of that deployment's own traffic moving
+    across the address (or a self-payment loop this row makes visible).
+  */
+  const blockedSender = isBlockedWalletAddress(fromAddress);
+  const wallet = blockedSender
+    ? undefined
+    : db.prepare(
+        'SELECT customer_id FROM customer_wallets WHERE chain = ? AND address = ?',
+      ).get(transfer.chain, fromAddress) as { customer_id: number } | undefined;
 
   const usdMicros = usdMicrosFor(transfer);
   const status = wallet ? 'credited' : 'unmatched';

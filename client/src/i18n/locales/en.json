@@ -1048,6 +1048,7 @@
     "chainBase": "Base (USDC)",
     "chainEthereum": "Ethereum (USDC)",
     "walletAddress": "Wallet address",
+    "walletNoProvider": "No wallet that can sign was found in this browser. Open the portal from a browser with your wallet extension installed, then try again.",
     "walletPlaceholder": "Paste your wallet address",
     "keys": "API keys",
     "keysDesc": "Use one of these as your OpenAI api_key.",

@@ -1048,6 +1048,7 @@
     "chainBase": "Base (USDC)",
     "chainEthereum": "Ethereum (USDC)",
     "walletAddress": "Dirección de la cartera",
+    "walletNoProvider": "No se encontró en este navegador una cartera capaz de firmar. Abre el portal desde un navegador con la extensión de tu cartera instalada e inténtalo de nuevo.",
     "walletPlaceholder": "Pega la dirección de tu cartera",
     "keys": "Claves API",
     "keysDesc": "Usa una de estas como tu api_key de OpenAI.",
