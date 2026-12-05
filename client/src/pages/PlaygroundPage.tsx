@@ -371,7 +371,7 @@ export default function PlaygroundPage() {
   // one PUT. Called when a response FINISHES (never per delta) and on
   // rename/clear. A failure is logged and dropped: the transcript on screen is
   // the source of truth, and the next exchange saves it again.
-  const persistConversation = async (msgs: ChatMessage[]) => {
+  const persistConversation = async (msgs: ChatMessage[], modelOverride?: string) => {
     const id = await conversationIdFor(msgs)
     if (id === null) return
     try {
@@ -380,7 +380,7 @@ export default function PlaygroundPage() {
         // non-empty for good, so it is never recomputed over.
         title: titleRef.current || autoTitle(msgs),
         messages: toStoredMessages(msgs),
-        model: selectedModel,
+        model: modelOverride ?? selectedModel,
         systemPrompt: systemPrompt.trim() || null,
       })
       if (conversationIdRef.current === id) titleRef.current = saved.title
@@ -504,7 +504,12 @@ export default function PlaygroundPage() {
   // Read a fusion SSE stream, updating the assistant message in place as panel
   // answers + the judge arrive (additive `_fusion` frames) and the final answer
   // streams as content deltas.
-  const streamFusion = async (stream: ReadableStream<Uint8Array>, baseMessages: ChatMessage[], start: number) => {
+  const streamFusion = async (
+    stream: ReadableStream<Uint8Array>,
+    baseMessages: ChatMessage[],
+    start: number,
+    modelUsed?: string,
+  ) => {
     const reader = stream.getReader()
     const dec = new TextDecoder()
     let buf = ''
@@ -565,7 +570,7 @@ export default function PlaygroundPage() {
       }
     }
     // The exchange is complete: one save, here, never per delta.
-    await persistConversation(flush(false))
+    await persistConversation(flush(false), modelUsed)
   }
 
   // Read a plain (non-fusion) OpenAI chat stream, filling the assistant bubble
@@ -579,6 +584,7 @@ export default function PlaygroundPage() {
     start: number,
     routedVia: string | null,
     fallbackAttempts: string | null,
+    modelUsed?: string,
   ) => {
     const via = routedVia
       ? { platform: routedVia.split('/')[0], model: routedVia.split('/').slice(1).join('/') }
@@ -618,7 +624,7 @@ export default function PlaygroundPage() {
       onError: message => { failure = message; flush(true) },
     })
     // The exchange is complete: one save, here, never per delta.
-    await persistConversation(flush(false))
+    await persistConversation(flush(false), modelUsed)
   }
 
   // Stage dropped/pasted/picked files. Every rejection is reported by name so a
@@ -667,7 +673,8 @@ export default function PlaygroundPage() {
 
   const removeAttachment = (id: string) => setAttachments(prev => prev.filter(a => a.id !== id))
 
-  const dispatchCompletion = async (targetMessages: ChatMessage[]) => {
+  const dispatchCompletion = async (targetMessages: ChatMessage[], modelOverride?: string) => {
+    const activeModel = modelOverride ?? selectedModel
     setLoading(true)
     inputRef.current?.focus()
 
@@ -683,7 +690,7 @@ export default function PlaygroundPage() {
       const dashToken = getToken()
       if (dashToken) headers['X-Dashboard-Token'] = dashToken
 
-      const isFusion = selectedModel === 'fusion'
+      const isFusion = activeModel === 'fusion'
       const sysPrompt = systemPrompt.trim()
       const body: Record<string, unknown> = {
         messages: [
@@ -695,7 +702,7 @@ export default function PlaygroundPage() {
         // untouched rail adds nothing at all, leaving provider defaults alone.
         ...samplingRequestParams(sampling),
       }
-      if (selectedModel !== 'auto') body.model = selectedModel
+      if (activeModel !== 'auto') body.model = activeModel
       // Everything streams: fusion so you can watch the panel and the judge
       // arrive, every other model so the answer appears token by token instead
       // of after a silent minute.
@@ -732,12 +739,12 @@ export default function PlaygroundPage() {
           content: err.error?.message ?? t('common.unknownError'),
         }]
         setMessages(failed)
-        await persistConversation(failed)
+        await persistConversation(failed, activeModel)
         return
       }
 
       if (isFusion && res.body) {
-        await streamFusion(res.body, targetMessages, start)
+        await streamFusion(res.body, targetMessages, start, activeModel)
         return
       }
 
@@ -746,7 +753,7 @@ export default function PlaygroundPage() {
       // fall back to the buffered path rather than trusting that: a proxy in
       // front of us, or a future non-streaming route, can still hand back JSON.
       if (!isFusion && res.body && (res.headers.get('Content-Type') ?? '').includes('text/event-stream')) {
-        await streamChat(res.body, targetMessages, start, routedVia, fallbackAttempts)
+        await streamChat(res.body, targetMessages, start, routedVia, fallbackAttempts, activeModel)
         return
       }
 
@@ -777,7 +784,7 @@ export default function PlaygroundPage() {
         },
       }]
       setMessages(answered)
-      await persistConversation(answered)
+      await persistConversation(answered, activeModel)
     } catch (err: unknown) {
       // Clearing the chat (or leaving the page) aborts the stream on purpose —
       // that is not a failure to report, and the transcript it belonged to is
@@ -789,7 +796,7 @@ export default function PlaygroundPage() {
         content: err instanceof Error ? err.message : t('common.unknownError'),
       }]
       setMessages(failed)
-      await persistConversation(failed)
+      await persistConversation(failed, activeModel)
     } finally {
       setLoading(false)
       setTimeout(() => inputRef.current?.focus(), 0)
@@ -824,6 +831,16 @@ export default function PlaygroundPage() {
     followRef.current = true
     setMessages(targetMessages)
     await dispatchCompletion(targetMessages)
+  }
+
+  const handleRetryWithAuto = async (errorIndex: number) => {
+    if (loading) return
+    const targetMessages = messages.slice(0, errorIndex)
+    if (!targetMessages.some(m => m.role === 'user')) return
+    pickModel('auto')
+    followRef.current = true
+    setMessages(targetMessages)
+    await dispatchCompletion(targetMessages, 'auto')
   }
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -965,16 +982,29 @@ export default function PlaygroundPage() {
                                   <p className="font-medium">{t('playground.errorTitle')}</p>
                                   <p className="whitespace-pre-wrap break-words">{msg.content}</p>
                                 </div>
-                                <Button
-                                  type="button"
-                                  variant="outline"
-                                  size="xs"
-                                  disabled={loading}
-                                  onClick={() => void handleRetryError(i)}
-                                >
-                                  <RotateCcw className="size-3 mr-1" />
-                                  {t('playground.retryTurn')}
-                                </Button>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="xs"
+                                    disabled={loading}
+                                    onClick={() => void handleRetryError(i)}
+                                  >
+                                    <RotateCcw className="size-3 mr-1" />
+                                    {t('playground.retryTurn')}
+                                  </Button>
+                                  {selectedModel !== 'auto' && (
+                                    <Button
+                                      type="button"
+                                      variant="secondary"
+                                      size="xs"
+                                      disabled={loading}
+                                      onClick={() => void handleRetryWithAuto(i)}
+                                    >
+                                      {t('playground.retryWithAuto')}
+                                    </Button>
+                                  )}
+                                </div>
                               </div>
                             </div>
                           ) : msg.role === 'assistant' ? (

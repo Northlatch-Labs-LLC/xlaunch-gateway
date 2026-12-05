@@ -773,6 +773,7 @@
     "maxTokens": "Tokens máximos",
     "errorTitle": "La solicitud falló",
     "retryTurn": "Reintentar",
+    "retryWithAuto": "Probar con Auto",
     "attach": "Adjuntar archivos",
     "attachTooMany": "Puedes adjuntar hasta {count} archivos por mensaje.",
     "attachTooLarge": "{name} es demasiado grande. El límite es {max}.",

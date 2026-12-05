@@ -807,6 +807,7 @@
     "maxTokens": "Max tokens",
     "errorTitle": "Request failed",
     "retryTurn": "Retry",
+    "retryWithAuto": "Try with Auto",
     "attach": "Attach files",
     "attachTooMany": "You can attach up to {count} files per message.",
     "attachTooLarge": "{name} is too large. The limit is {max}.",

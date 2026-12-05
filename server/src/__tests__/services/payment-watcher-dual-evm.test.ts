@@ -122,4 +122,43 @@ describe('payment watcher: dual Base + Ethereum USDC', () => {
     expect(getSetting('payments_evm_cursor_block')).toBe('256');
     expect(getSetting('payments_ethereum_cursor_block')).toBeUndefined();
   });
+
+  it('recovers from non-archive 403 on stale public Base cursor by advancing near head', async () => {
+    setPaymentConfig({
+      evmChain: 'base',
+      evmTreasury: TREASURY,
+      evmRpc: 'https://mainnet.base.org',
+    });
+    setSetting('payments_evm_cursor_block', '500000');
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const body = JSON.parse(String(init?.body ?? '{}')) as {
+        method?: string;
+        params?: Array<{ fromBlock?: string; toBlock?: string }>;
+      };
+
+      expect(url).toBe('https://base-rpc.publicnode.com');
+      if (body.method === 'eth_blockNumber') {
+        return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: '0x927c0' }), { status: 200 }); // 600_000
+      }
+      const fromHex = body.params?.[0]?.fromBlock ?? '0x0';
+      if (BigInt(fromHex) < 595_000n) {
+        return new Response('{"jsonrpc":"2.0","error":{"code":-32602,"message":"Archive requests require a personal token"}}', { status: 403 });
+      }
+      return new Response(JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        result: [{
+          transactionHash: '0xbase_recovered_tx',
+          topics: ['0xddf252ad', padTopic(SENDER_BASE), padTopic(TREASURY)],
+          data: amountWord(7_000_000n),
+        }],
+      }), { status: 200 });
+    }));
+
+    const counts = await pollPayments();
+    expect(counts.base).toBe(1);
+    expect(getSetting('payments_evm_cursor_block')).toBe('600000');
+  });
 });

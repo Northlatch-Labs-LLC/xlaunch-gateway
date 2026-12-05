@@ -488,11 +488,11 @@ function word(data: string, index: number): bigint {
 const PUBLIC_EVM_RPC_FALLBACKS: Record<'ethereum' | 'base', { defaultUrls: string[]; pool: string[] }> = {
   base: {
     defaultUrls: ['https://mainnet.base.org', 'https://base-rpc.publicnode.com'],
-    pool: ['https://base-rpc.publicnode.com', 'https://base.llamarpc.com', 'https://1rpc.io/base'],
+    pool: ['https://base-rpc.publicnode.com', 'https://1rpc.io/base', 'https://mainnet.base.org'],
   },
   ethereum: {
     defaultUrls: ['https://ethereum-rpc.publicnode.com'],
-    pool: ['https://eth.llamarpc.com', 'https://1rpc.io/eth'],
+    pool: ['https://ethereum-rpc.publicnode.com', 'https://1rpc.io/eth'],
   },
 };
 
@@ -500,11 +500,7 @@ function candidateEvmRpcUrls(chain: 'ethereum' | 'base', configuredUrl: string):
   const normalized = configuredUrl.trim().replace(/\/+$/, '');
   const entry = PUBLIC_EVM_RPC_FALLBACKS[chain];
   if (!entry.defaultUrls.includes(normalized)) return [configuredUrl];
-  const seen = new Set<string>([configuredUrl]);
-  for (const alt of entry.pool) {
-    if (alt !== normalized) seen.add(alt);
-  }
-  return [...seen];
+  return [...entry.pool];
 }
 
 async function pollEvmRpcEndpoint(params: {
@@ -513,13 +509,14 @@ async function pollEvmRpcEndpoint(params: {
   rpcUrl: string;
   usdcContract: string;
   cursorKey: string;
+  isPublicDefault: boolean;
 }): Promise<number> {
   const headHex = await rpc(params.rpcUrl, 'eth_blockNumber', []) as string;
   const head = BigInt(headHex);
   const stored = getSetting(params.cursorKey);
   // A first run starts near the head rather than at genesis: history before
   // the operator configured payments belongs to nobody here.
-  const from = stored ? BigInt(stored) + 1n : (head > MAX_EVM_BLOCK_SPAN ? head - MAX_EVM_BLOCK_SPAN : 0n);
+  let from = stored ? BigInt(stored) + 1n : (head > MAX_EVM_BLOCK_SPAN ? head - MAX_EVM_BLOCK_SPAN : 0n);
   if (from > head) return 0;
   const paddedTreasury = `0x${params.treasury.replace(/^0x/, '').padStart(64, '0')}`;
   let to = from + MAX_EVM_BLOCK_SPAN < head ? from + MAX_EVM_BLOCK_SPAN : head;
@@ -533,7 +530,25 @@ async function pollEvmRpcEndpoint(params: {
     }]) as { transactionHash: string; topics: string[]; data: string }[];
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    if (to - from > 250n && /429|range|limit/i.test(message)) {
+    if (params.isPublicDefault && head - from > 50_000n && /403|archive|history|pruned|limited to/i.test(message)) {
+      console.warn('[payments] EVM cursor behind public non-archive retention window; advancing near head');
+      from = head > MAX_EVM_BLOCK_SPAN ? head - MAX_EVM_BLOCK_SPAN : 0n;
+      to = head;
+      logs = await rpc(params.rpcUrl, 'eth_getLogs', [{
+        fromBlock: `0x${from.toString(16)}`,
+        toBlock: `0x${to.toString(16)}`,
+        address: params.usdcContract,
+        topics: [TRANSFER_TOPIC, null, paddedTreasury],
+      }]) as { transactionHash: string; topics: string[]; data: string }[];
+    } else if (/50 blocks/i.test(message) && to - from > 45n) {
+      to = from + 45n;
+      logs = await rpc(params.rpcUrl, 'eth_getLogs', [{
+        fromBlock: `0x${from.toString(16)}`,
+        toBlock: `0x${to.toString(16)}`,
+        address: params.usdcContract,
+        topics: [TRANSFER_TOPIC, null, paddedTreasury],
+      }]) as { transactionHash: string; topics: string[]; data: string }[];
+    } else if (to - from > 250n && /429|range|limit/i.test(message)) {
       to = from + 250n;
       logs = await rpc(params.rpcUrl, 'eth_getLogs', [{
         fromBlock: `0x${from.toString(16)}`,
@@ -569,7 +584,7 @@ async function pollEvmRpcEndpoint(params: {
 /**
  * Poll one EVM chain for USDC transfers into the treasury address, using the
  * ERC-20 Transfer log topic filtered by recipient and an independent block cursor.
- * When using a default public endpoint, transient 429/5xx responses fail over
+ * When using a default public endpoint, transient 429/403/5xx responses fail over
  * cleanly across the public fallback RPC pool.
  */
 async function pollSingleEvmChain(params: {
@@ -580,15 +595,16 @@ async function pollSingleEvmChain(params: {
   cursorKey: string;
 }): Promise<number> {
   const candidates = candidateEvmRpcUrls(params.chain, params.rpcUrl);
+  const isPublicDefault = candidates.length > 1;
   let lastError: unknown;
   for (let i = 0; i < candidates.length; i += 1) {
     const url = candidates[i]!;
     try {
-      return await pollEvmRpcEndpoint({ ...params, rpcUrl: url });
+      return await pollEvmRpcEndpoint({ ...params, rpcUrl: url, isPublicDefault });
     } catch (error) {
       lastError = error;
       const msg = error instanceof Error ? error.message : String(error);
-      if (i + 1 < candidates.length && /429|5\d\d|timeout|fetch failed|abort/i.test(msg)) {
+      if (i + 1 < candidates.length && /429|403|5\d\d|request limit|limited to|timeout|fetch failed|abort/i.test(msg)) {
         continue;
       }
       throw error;
