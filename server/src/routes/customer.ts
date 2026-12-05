@@ -28,7 +28,12 @@ import {
   type CustomerSession,
 } from '../services/customer-auth.js';
 import { planFor } from '../services/customer-plan.js';
-import { mintHarnessAccess, verifyHarnessAccess } from '../services/harness-access.js';
+import {
+  listHarnessAccess,
+  mintHarnessAccess,
+  revokeHarnessAccess,
+  verifyHarnessAccess,
+} from '../services/harness-access.js';
 import {
   mailConfig,
   sendHarnessAccessMail,
@@ -630,8 +635,20 @@ function portalOrigin(): string | null {
   }
 }
 
+// An account holds at most a handful of live harness tokens (the cap lives in
+// the service), and can see and revoke each one — minting never revokes an
+// older token on its own: that is the holder's explicit act.
 customerRouter.post('/harness-access', requireCustomer, (req: Request, res: Response) => {
-  const access = mintHarnessAccess(current(req).id);
+  let access;
+  try {
+    access = mintHarnessAccess(current(req).id);
+  } catch (error) {
+    if ((error as { code?: string }).code === 'harness_token_limit') {
+      res.status(409).json({ error: { message: 'harness token limit reached' } });
+      return;
+    }
+    throw error;
+  }
   const origin = harnessOrigin();
   res.json({
     token: access.token,
@@ -640,9 +657,37 @@ customerRouter.post('/harness-access', requireCustomer, (req: Request, res: Resp
   });
 });
 
+customerRouter.get('/harness-access', requireCustomer, (req: Request, res: Response) => {
+  res.json(listHarnessAccess(current(req).id));
+});
+
+customerRouter.delete('/harness-access/:id', requireCustomer, (req: Request, res: Response) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) {
+    res.status(400).json({ error: { message: 'Invalid access token id' } });
+    return;
+  }
+  // The customer_id in the WHERE is the whole gate: another account's token
+  // id is indistinguishable from a nonexistent one.
+  if (!revokeHarnessAccess(current(req).id, id)) {
+    res.status(404).json({ error: { message: 'Access token not found' } });
+    return;
+  }
+  res.json({ success: true });
+});
+
 customerRouter.post('/harness-access/email', requireCustomer, async (req: Request, res: Response) => {
   const customer = current(req);
-  const access = mintHarnessAccess(customer.id);
+  let access;
+  try {
+    access = mintHarnessAccess(customer.id);
+  } catch (error) {
+    if ((error as { code?: string }).code === 'harness_token_limit') {
+      res.status(409).json({ error: { message: 'harness token limit reached' } });
+      return;
+    }
+    throw error;
+  }
   const origin = harnessOrigin();
   if (origin === null) {
     res.status(503).json({ error: { message: 'The hosted harness is not connected to this gateway yet' } });
@@ -666,5 +711,7 @@ customerRouter.post('/harness-verify', (req: Request, res: Response) => {
     res.status(401).json({ ok: false, error: { message: 'This access link is not valid. Open harness access again from your account.' } });
     return;
   }
-  res.json({ ok: true, email: account.email });
+  // Nothing but "this token is live". The harness holds no account store and
+  // needs no address; the account's email rides no unauthenticated endpoint.
+  res.json({ ok: true });
 });

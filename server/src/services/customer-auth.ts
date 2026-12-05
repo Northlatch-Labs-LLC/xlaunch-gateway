@@ -75,17 +75,37 @@ export function createCustomer(email: string, password: string): CustomerSession
 }
 
 /**
+ * A fixed scrypt hash of an unreachable password, verified against when the
+ * email is unknown so the response time matches the known-email path — the
+ * same equalizer the admin login carries (services/auth.ts, audit S1/F8).
+ * Without it an unknown email returns before any scrypt run, and the timing
+ * difference distinguishes registered addresses from unregistered ones.
+ */
+const DUMMY_HASH = hashPassword('timing-equalizer-' + '0'.repeat(32));
+
+/**
  * Check a customer's credentials. A disabled account fails exactly like a
- * wrong password, so disabling cannot be probed from outside.
+ * wrong password — and takes as long as one — so disabling cannot be probed
+ * from outside, and neither can account existence.
  * @param email - the address supplied.
  * @param password - the password supplied.
  * @returns the account, or null when the pair is not valid.
  */
 export function verifyCustomer(email: string, password: string): CustomerSession | null {
   const row = getDb().prepare(
-    'SELECT id, email, password_hash, disabled FROM customers WHERE email = ?',
+    'SELECT id, email, password_hash, disabled, email_verified FROM customers WHERE email = ?',
   ).get(normalizeEmail(email)) as CustomerRow | undefined;
-  if (!row || row.disabled === 1) return null;
+  if (!row) {
+    // Burn the same scrypt cost the known-email path would, then fail.
+    verifyPassword(password, DUMMY_HASH);
+    return null;
+  }
+  if (row.disabled === 1) {
+    // A disabled account burns its own hash's cost before failing, so this
+    // path times like the success path too.
+    verifyPassword(password, row.password_hash);
+    return null;
+  }
   if (!verifyPassword(password, row.password_hash)) return null;
   return { id: row.id, email: row.email, emailVerified: row.email_verified === 1 };
 }
@@ -126,12 +146,21 @@ export function validateCustomerSession(token: string | undefined | null): Custo
 }
 
 /**
- * End one session.
+ * End one session, and with it every harness access link the account holds.
+ * A harness token is a credential exactly like the session — it opens the
+ * hosted harness without a password — so a link that outlives the sign-out
+ * that minted it is a credential left behind.
  * @param token - the token to revoke.
  */
 export function deleteCustomerSession(token: string | undefined | null): void {
   if (!token) return;
-  getDb().prepare('DELETE FROM customer_sessions WHERE token_hash = ?').run(hashToken(token));
+  const hash = hashToken(token);
+  const db = getDb();
+  db.prepare(`
+    DELETE FROM customer_harness_access
+    WHERE customer_id = (SELECT customer_id FROM customer_sessions WHERE token_hash = ?)
+  `).run(hash);
+  db.prepare('DELETE FROM customer_sessions WHERE token_hash = ?').run(hash);
 }
 
 /** How long a password reset stays usable. Short: a link is a credential. */
@@ -213,6 +242,11 @@ export function completePasswordReset(
     db.prepare('UPDATE customer_password_resets SET used_at_ms = ? WHERE token_hash = ?')
       .run(now, hash);
     db.prepare('DELETE FROM customer_sessions WHERE customer_id = ?').run(row.customer_id);
+    // A password reset is what somebody does when they fear the account is
+    // not theirs alone — the harness links ride the same fear: a token that
+    // opens the harness is a credential, and every old one goes with the
+    // sessions.
+    db.prepare('DELETE FROM customer_harness_access WHERE customer_id = ?').run(row.customer_id);
   });
   apply();
   return { ok: true, customer: { id: row.customer_id, email: row.email, emailVerified: row.email_verified === 1 } };
