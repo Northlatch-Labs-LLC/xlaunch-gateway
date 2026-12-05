@@ -28,8 +28,8 @@ import { PLANS, clearPlan, customerForSubscription, planFor, setPlan } from '../
 
 export const serviceCreditsRouter = Router();
 
-/** Name under which card payments are recorded in `payments.chain`. */
-const CARD_CHAIN = 'stripe';
+/** Default chain recorded for external service credits when `processor` is omitted. */
+const DEFAULT_CARD_CHAIN = 'stripe';
 
 /** Shortest service token accepted; shorter is treated as unconfigured. */
 const MIN_TOKEN_LENGTH = 32;
@@ -45,6 +45,8 @@ const creditSchema = z.object({
   paymentId: z.string().trim().min(8).max(255),
   // What was bought, for the customer's ledger line.
   reason: z.string().trim().min(1).max(200),
+  // Processor chain tag (defaults to 'stripe' for existing callers).
+  processor: z.enum(['stripe', 'nowpayments']).optional(),
 });
 
 /** Micro-dollars in one cent. The ledger is integer micro-dollars throughout. */
@@ -151,7 +153,8 @@ serviceCreditsRouter.post('/credits', requireServiceToken, (req: Request, res: R
     res.status(400).json({ error: { message: 'Invalid credit request' } });
     return;
   }
-  const { customerEmail, amountCents, paymentId, reason } = parsed.data;
+  const { customerEmail, amountCents, paymentId, reason, processor } = parsed.data;
+  const chain = processor ?? DEFAULT_CARD_CHAIN;
   const db = getDb();
 
   const customer = db.prepare('SELECT id FROM customers WHERE email = ?')
@@ -170,7 +173,7 @@ serviceCreditsRouter.post('/credits', requireServiceToken, (req: Request, res: R
       INSERT OR IGNORE INTO payments
         (customer_id, chain, tx_hash, from_address, asset, amount_atomic, usd_micros, status, block_time)
       VALUES (?, ?, ?, ?, 'USD', ?, ?, 'credited', datetime('now'))
-    `).run(customer.id, CARD_CHAIN, paymentId, customerEmail, String(amountCents), usdMicros);
+    `).run(customer.id, chain, paymentId, customerEmail, String(amountCents), usdMicros);
 
     // No row written means this payment id was already recorded: a redelivery.
     if (info.changes === 0) return { applied: false, balanceMicros: balanceOf(customer.id) };

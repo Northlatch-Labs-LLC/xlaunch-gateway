@@ -23,6 +23,7 @@ import {
   USD,
 } from '../services/billing.js';
 import { paymentConfig, pollPayments, setPaymentConfig } from '../services/payment-watcher.js';
+import { nowpaymentsConfig, setNowPaymentsConfig } from '../services/nowpayments.js';
 
 export const billingAdminRouter = Router();
 
@@ -37,6 +38,10 @@ const settingsSchema = z.object({
   evmTreasury: z.string().trim().max(120).optional(),
   evmRpc: z.string().trim().url().max(300).optional(),
   evmUsdc: z.string().trim().max(120).optional(),
+  nowpaymentsEnabled: z.boolean().optional(),
+  nowpaymentsSandbox: z.boolean().optional(),
+  nowpaymentsMinUsd: z.number().int().min(1).max(10_000).optional(),
+  nowpaymentsMaxUsd: z.number().int().min(1).max(1_000_000).optional(),
 });
 
 // A manual adjustment in whole dollars, positive to grant credit and negative
@@ -53,6 +58,7 @@ const adjustSchema = z.object({
  */
 function currentSettings() {
   const payments = paymentConfig();
+  const np = nowpaymentsConfig();
   return {
     billingEnabled: billingEnabled(),
     usdPerMillionTokens: usdPerMillionTokens(),
@@ -64,6 +70,12 @@ function currentSettings() {
     evmTreasury: payments.evmTreasury,
     evmRpc: payments.evmRpc,
     evmUsdc: payments.evmUsdc,
+    nowpaymentsEnabled: np.enabled,
+    nowpaymentsSandbox: np.sandbox,
+    nowpaymentsMinUsd: np.minUsd,
+    nowpaymentsMaxUsd: np.maxUsd,
+    nowpaymentsApiKeySet: np.apiKeySet,
+    nowpaymentsIpnSecretSet: np.ipnSecretSet,
   };
 }
 
@@ -89,6 +101,12 @@ billingAdminRouter.put('/settings', (req: Request, res: Response) => {
     ...patch.evmTreasury === undefined ? {} : { evmTreasury: patch.evmTreasury },
     ...patch.evmRpc === undefined ? {} : { evmRpc: patch.evmRpc },
     ...patch.evmUsdc === undefined ? {} : { evmUsdc: patch.evmUsdc },
+  });
+  setNowPaymentsConfig({
+    ...patch.nowpaymentsEnabled === undefined ? {} : { enabled: patch.nowpaymentsEnabled },
+    ...patch.nowpaymentsSandbox === undefined ? {} : { sandbox: patch.nowpaymentsSandbox },
+    ...patch.nowpaymentsMinUsd === undefined ? {} : { minUsd: patch.nowpaymentsMinUsd },
+    ...patch.nowpaymentsMaxUsd === undefined ? {} : { maxUsd: patch.nowpaymentsMaxUsd },
   });
   res.json(currentSettings());
 });

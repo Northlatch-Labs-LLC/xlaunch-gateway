@@ -10,6 +10,7 @@ import { customerRouter } from './routes/customer.js';
 import { billingAdminRouter } from './routes/billing-admin.js';
 import { serviceCreditsRouter } from './routes/service-credits.js';
 import { serviceChargesRouter } from './routes/service-charges.js';
+import { nowpaymentsWebhookRouter } from './routes/nowpayments-webhook.js';
 import { conversationsRouter } from './routes/conversations.js';
 import { logsRouter } from './routes/logs.js';
 import { modelsRouter } from './routes/models.js';
@@ -239,6 +240,11 @@ export function createApp(config?: Config) {
   app.use('/service-api', serviceCreditsRouter);
   app.use('/service-api', serviceChargesRouter);
 
+  // NOWPayments.io IPN webhook receiver. Authenticated via HMAC-SHA512
+  // (`x-nowpayments-sig`) against NOWPAYMENTS_IPN_SECRET and rate-limited.
+  app.use('/webhooks/nowpayments', createAdminRateLimiter());
+  app.use('/webhooks/nowpayments', nowpaymentsWebhookRouter);
+
   // Key export re-verifies the dashboard password, which makes it the one admin
   // endpoint a guesser can attack. The broad limiter above is sized for normal
   // dashboard traffic and far too loose for that, so this path gets its own
@@ -368,7 +374,8 @@ export function createApp(config?: Config) {
       }
       // Same no-cache policy as the statically-served index.html: SPA deep
       // links must revalidate so a redeploy propagates new asset URLs.
-      res.sendFile(path.join(clientDist, 'index.html'), {
+      res.sendFile('index.html', {
+        root: clientDist,
         headers: { 'Cache-Control': 'no-cache' },
       });
     });

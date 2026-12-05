@@ -1,8 +1,7 @@
 import type { Plugin } from 'vite'
 
-// Dev-only in-memory mock of the /api surface the Fallback page needs, so the
-// frontend can be exercised without a running backend. Enabled only when the
-// dev server is started with MOCK_API=1 (see vite.config.ts) — never bundled.
+// Dev-only in-memory mock of the /api surface the Fallback page needs.
+// Note: unused by default (not wired into vite.config.ts); kept as a reference fixture.
 
 const PRESETS: Record<string, { reliability: number; speed: number; intelligence: number }> = {
   balanced: { reliability: 0.5, speed: 0.25, intelligence: 0.25 },

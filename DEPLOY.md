@@ -152,6 +152,14 @@ One EVM chain is watched at a time. Accepting USDC on Base and on Ethereum
 together needs the watcher to poll both; until it does, a transfer on the
 chain that is not selected is not seen.
 
+### Hosted checkout with NOWPayments.io (300+ coins + Sandbox test mode)
+
+The customer portal also supports hosted crypto invoices via NOWPayments.io:
+
+- Set `NOWPAYMENTS_API_KEY` and `NOWPAYMENTS_IPN_SECRET` in `.env` (and set `PUBLIC_URL` so the gateway advertises `https://<host>/webhooks/nowpayments` as the IPN callback).
+- IPN callbacks are verified with HMAC-SHA512 (`x-nowpayments-sig`) over alphabetically sorted JSON and credited atomically on `payment_status === 'finished'` via `UNIQUE(chain, tx_hash)`.
+- To exercise test payments in staging or local development, set `NOWPAYMENTS_SANDBOX=true` (or toggle **Sandbox test mode** under *Keys → Billing*). Sandbox mode routes API calls to `https://api-sandbox.nowpayments.io/v1` when a sandbox API key is set and unlocks the portal's one-click **Simulate Instant Test Payment** flow, which is strictly refused (`403`) in production mode.
+
 ---
 
 ## 6. What limits a customer
