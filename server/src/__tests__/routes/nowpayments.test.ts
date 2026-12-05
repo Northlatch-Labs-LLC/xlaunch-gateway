@@ -242,4 +242,26 @@ describe('NOWPayments checkout, IPN webhook, and sandbox simulation', () => {
       .get(verifiedCustomerId) as { n: number };
     expect(payments.n).toBe(2);
   });
+
+  it('hides treasury.sui from GET /customer-api/me while suiUsdRate <= 0 and shows it once configured', async () => {
+    const { setSetting } = await import('../../db/index.js');
+    const { setSuiUsdRate } = await import('../../services/billing.js');
+    setSetting('payments_sui_treasury_address', `0x${'b'.repeat(64)}`);
+    setSuiUsdRate(0);
+
+    const hiddenRes = await call(app, 'GET', '/customer-api/me', undefined, {
+      authorization: `Bearer ${verifiedToken}`,
+    });
+    expect(hiddenRes.status).toBe(200);
+    expect((hiddenRes.body?.treasury as { sui: string | null })?.sui).toBeNull();
+    expect(hiddenRes.body?.suiUsdRate).toBe(0);
+
+    setSuiUsdRate(2.25);
+    const shownRes = await call(app, 'GET', '/customer-api/me', undefined, {
+      authorization: `Bearer ${verifiedToken}`,
+    });
+    expect(shownRes.status).toBe(200);
+    expect((shownRes.body?.treasury as { sui: string | null })?.sui).toBe(`0x${'b'.repeat(64)}`);
+    expect(shownRes.body?.suiUsdRate).toBe(2.25);
+  });
 });

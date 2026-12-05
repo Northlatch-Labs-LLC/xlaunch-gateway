@@ -74,6 +74,18 @@ export interface Config {
    * printed to a customer.
    */
   publicUrl: string | null;
+  /**
+   * Opt-in public deployment gate (Sentinel #44): disables `/api/auth/*` and
+   * all `/api/*` operator routers (keeping `/api/ping`, Ollama wire endpoints,
+   * `/customer-api/*`, `/service-api/*`, `/webhooks/*`, and `/v1*` active).
+   */
+  disableAdminSurface: boolean;
+}
+
+function parseBooleanFlag(raw: string | undefined): boolean {
+  if (raw === undefined) return false;
+  const lower = raw.trim().toLowerCase();
+  return lower === 'true' || lower === '1' || lower === 'yes';
 }
 
 export function loadConfig(): Config {
@@ -99,6 +111,7 @@ export function loadConfig(): Config {
     // already TLS or forwarded as https, so HTTP LAN installs still render.
     cspUpgradeInsecureRequests: parseCspUpgradeInsecureRequests(),
     publicUrl: parsePublicUrl(),
+    disableAdminSurface: parseBooleanFlag(process.env.DISABLE_ADMIN_SURFACE),
   };
 }
 

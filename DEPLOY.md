@@ -100,7 +100,7 @@ polls both chains read-only every sixty seconds and credits accounts.
 | Asset | Chain | Interface |
 |---|---|---|
 | SUI | Sui mainnet | GraphQL — `https://graphql.mainnet.sui.io/graphql` |
-| USDC | Base or Ethereum | JSON-RPC `eth_getLogs` against your own RPC URL |
+| USDC | Base, Ethereum, or Both | JSON-RPC `eth_getLogs` against your RPC URL(s) |
 
 Sui's JSON-RPC was disabled on Foundation mainnet nodes in July 2026, so the
 GraphQL interface is the only supported one. The public endpoint is rate
@@ -148,9 +148,11 @@ operates this instance should know both:
   credited on both for one payment. `(chain, tx_hash)` makes crediting
   idempotent inside one gateway, not across two.
 
-One EVM chain is watched at a time. Accepting USDC on Base and on Ethereum
-together needs the watcher to poll both; until it does, a transfer on the
-chain that is not selected is not seen.
+Select **Base + Ethereum** in *Billing -> EVM chain* and provide an Ethereum Mainnet RPC URL alongside your Base RPC URL to watch USDC deposits on both networks simultaneously with independent block cursors.
+
+### Public customer gateway deployment (`gateway.xlaunch.work`)
+
+Set `DISABLE_ADMIN_SURFACE=true` in `.env` on public multi-tenant deployments so `/api/auth/*` and all `/api/*` operator dashboard routes return `404` in-process (layered behind your Traefik path/IP allowlist) while keeping `/customer-api/*`, `/webhooks/nowpayments`, `/v1*`, `/v1beta*`, `/mcp*`, Ollama wire endpoints, and `/api/ping` active.
 
 ### Hosted checkout with NOWPayments.io (300+ coins + Sandbox test mode)
 

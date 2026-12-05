@@ -138,6 +138,8 @@ interface Account {
 
 interface WalletRow { id: number; chain: string; address: string; createdAt: string }
 interface KeyRow { id: number; name: string; maskedKey: string; enabled: boolean; createdAt: string }
+interface HarnessSessionRow { id: number; createdAt: string; expiresAt: string }
+interface HarnessMinted { token: string; expiresAt: string; url?: string }
 interface InvoiceRow {
   id: number
   orderId: string
@@ -442,6 +444,7 @@ function SignedIn({ onSignedOut }: { onSignedOut: () => void }) {
   const [address, setAddress] = useState('')
   const [keyName, setKeyName] = useState('')
   const [newKey, setNewKey] = useState<string | null>(null)
+  const [mintedHarness, setMintedHarness] = useState<HarnessMinted | null>(null)
 
   const search = new URLSearchParams(location.search)
   const checkoutParam = search.get('checkout')
@@ -449,6 +452,10 @@ function SignedIn({ onSignedOut }: { onSignedOut: () => void }) {
   const { data: account } = useQuery<Account>({ queryKey: ['portal-me'], queryFn: () => customerFetch('/me') })
   const { data: wallets = [] } = useQuery<WalletRow[]>({ queryKey: ['portal-wallets'], queryFn: () => customerFetch('/wallets') })
   const { data: keys = [] } = useQuery<KeyRow[]>({ queryKey: ['portal-keys'], queryFn: () => customerFetch('/keys') })
+  const { data: harnessSessions = [] } = useQuery<HarnessSessionRow[]>({
+    queryKey: ['portal-harness-access'],
+    queryFn: () => customerFetch('/harness-access'),
+  })
   const { data: invoices = [] } = useQuery<InvoiceRow[]>({ queryKey: ['portal-invoices'], queryFn: () => customerFetch('/invoices') })
   const { data: ledger } = useQuery<{ balanceMicros: number; entries: LedgerRow[] }>({
     queryKey: ['portal-ledger'],
@@ -534,6 +541,26 @@ function SignedIn({ onSignedOut }: { onSignedOut: () => void }) {
   const removeKey = useMutation({
     mutationFn: (id: number) => customerFetch(`/keys/${String(id)}`, { method: 'DELETE' }),
     onSuccess: () => refresh(['portal-keys']),
+  })
+  const mintHarness = useMutation({
+    mutationFn: () => customerFetch<HarnessMinted>('/harness-access', { method: 'POST' }),
+    meta: { silenceToast: true },
+    onSuccess: (created) => {
+      setMintedHarness(created)
+      refresh(['portal-harness-access'])
+      if (created.url) window.open(created.url, '_blank', 'noopener,noreferrer')
+    },
+    onError: (err: unknown) => {
+      const status = (err as CustomerApiError).status
+      toast.error(status === 409 ? t('portal.harnessCapReached') : (err instanceof Error && err.message ? err.message : t('portal.errorUnexpected')))
+    },
+  })
+  const revokeHarness = useMutation({
+    mutationFn: (id: number) => customerFetch(`/harness-access/${String(id)}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      refresh(['portal-harness-access'])
+      toast.success(t('portal.harnessRevoked'))
+    },
   })
 
   const resendVerification = useMutation({
@@ -800,7 +827,12 @@ function SignedIn({ onSignedOut }: { onSignedOut: () => void }) {
             <div className="space-y-4">
               {account?.treasury.sui && <AddressRow label={t('portal.treasurySui')} value={account.treasury.sui} />}
               {account?.treasury.evm && (
-                <AddressRow label={t('portal.treasuryEvm', { chain: account.treasury.evmChain })} value={account.treasury.evm} />
+                <AddressRow
+                  label={t('portal.treasuryEvm', {
+                    chain: account.treasury.evmChain === 'both' ? t('portal.chainBothEvm') : account.treasury.evmChain,
+                  })}
+                  value={account.treasury.evm}
+                />
               )}
               {!account?.treasury.sui && !account?.treasury.evm && (
                 <p className="text-xs text-muted-foreground">{t('portal.noTreasury')}</p>
@@ -923,6 +955,71 @@ function SignedIn({ onSignedOut }: { onSignedOut: () => void }) {
               {t('portal.createKey')}
             </Button>
           </form>
+        </Panel>
+
+        {/* Hosted Xlaunch Harness Sessions (capped at 5 live) */}
+        <Panel title={t('portal.harnessTitle')} description={t('portal.harnessDesc')}>
+          {mintedHarness && (
+            <div className="rounded-2xl border border-emerald-500/40 bg-emerald-500/5 px-4 py-3 space-y-2">
+              <p className="text-xs font-medium">{t('portal.harnessMintedToken')}</p>
+              <div className="flex items-center gap-2">
+                <code className="flex-1 font-mono text-xs bg-muted px-3 py-1.5 rounded-lg truncate">
+                  {mintedHarness.url ?? mintedHarness.token}
+                </code>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    void copyText(mintedHarness.url ?? mintedHarness.token).then(ok => {
+                      if (!ok) toast.error(t('common.copyFailed'))
+                    })
+                  }}
+                >
+                  {t('common.copy')}
+                </Button>
+                <Button variant="ghost" size="sm" onClick={() => setMintedHarness(null)}>{t('common.dismiss')}</Button>
+              </div>
+            </div>
+          )}
+
+          {harnessSessions.length === 0
+            ? <p className="text-xs text-muted-foreground">{t('portal.harnessNoSessions')}</p>
+            : (
+              <ul className="divide-y">
+                {harnessSessions.map(item => (
+                  <li key={item.id} className="flex items-center gap-3 py-2 text-xs">
+                    <ArrowUpRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                    <span className="font-medium">{t('portal.harnessSessionLabel', { id: String(item.id) })}</span>
+                    <span className="text-muted-foreground flex-1 truncate">
+                      {t('portal.harnessExpires', { date: item.expiresAt })}
+                    </span>
+                    <ConfirmButton
+                      onConfirm={() => revokeHarness.mutate(item.id)}
+                      size="icon-xs"
+                      armedSize="xs"
+                      armedClassName="text-destructive"
+                      title={t('common.delete')}
+                      aria-label={t('common.delete')}
+                    >
+                      <Trash2 className="size-3.5" />
+                    </ConfirmButton>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+          <div className="border-t pt-4">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={mintHarness.isPending || account?.emailVerified === false}
+              onClick={() => mintHarness.mutate()}
+            >
+              <Sparkles className="size-3.5" aria-hidden="true" />
+              {mintHarness.isPending ? t('portal.harnessOpening') : t('portal.harnessOpenCta')}
+            </Button>
+          </div>
         </Panel>
 
         <Panel title={t('portal.statement')} description={t('portal.statementDesc')}>

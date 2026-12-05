@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { CheckCircle2, RefreshCw, Trash2, XCircle } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, RefreshCw, Trash2, XCircle } from 'lucide-react'
 import { apiFetch } from '@/lib/api'
 import { formatUsd } from '@/lib/customer-api'
 import { Badge } from '@/components/ui/badge'
@@ -24,10 +24,12 @@ interface BillingSettings {
   paymentsEnabled: boolean
   suiTreasury: string | null
   suiRpc: string
-  evmChain: 'ethereum' | 'base'
+  evmChain: 'ethereum' | 'base' | 'both'
   evmTreasury: string | null
   evmRpc: string | null
   evmUsdc: string
+  ethereumRpc: string | null
+  ethereumUsdc: string
   nowpaymentsEnabled: boolean
   nowpaymentsSandbox: boolean
   nowpaymentsMinUsd: number
@@ -169,6 +171,12 @@ export function BillingSection() {
             />
           </Field>
         </div>
+        {Boolean(value.suiTreasury?.trim()) && value.suiUsdRate <= 0 && (
+          <div role="alert" className="flex items-start gap-2 rounded-2xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-200">
+            <AlertTriangle className="size-4 shrink-0 mt-0.5" aria-hidden="true" />
+            <span>{t('billing.suiZeroRateWarning')}</span>
+          </div>
+        )}
       </section>
 
       {/* NOWPayments.io Checkout & Sandbox Controls */}
@@ -265,12 +273,13 @@ export function BillingSection() {
           <Field label={t('billing.evmChain')}>
             <Select
               value={value.evmChain}
-              onValueChange={(chain) => setDraft({ ...draft, evmChain: (chain ?? 'base') as 'ethereum' | 'base' })}
+              onValueChange={(chain) => setDraft({ ...draft, evmChain: (chain ?? 'base') as 'ethereum' | 'base' | 'both' })}
             >
               <SelectTrigger><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="base">Base</SelectItem>
                 <SelectItem value="ethereum">Ethereum</SelectItem>
+                <SelectItem value="both">{t('billing.evmChainBoth')}</SelectItem>
               </SelectContent>
             </Select>
           </Field>
@@ -294,6 +303,23 @@ export function BillingSection() {
               onChange={(e) => setDraft({ ...draft, evmUsdc: e.target.value })}
             />
           </Field>
+          {value.evmChain === 'both' && (
+            <>
+              <Field label={t('billing.ethereumRpc')} hint={t('billing.ethereumRpcHint')}>
+                <Input
+                  value={value.ethereumRpc ?? ''}
+                  placeholder="https://…"
+                  onChange={(e) => setDraft({ ...draft, ethereumRpc: e.target.value })}
+                />
+              </Field>
+              <Field label={t('billing.ethereumUsdc')}>
+                <Input
+                  value={value.ethereumUsdc}
+                  onChange={(e) => setDraft({ ...draft, ethereumUsdc: e.target.value })}
+                />
+              </Field>
+            </>
+          )}
         </div>
         <div className="flex items-center gap-2">
           <Button size="sm" disabled={!dirty || save.isPending} onClick={() => save.mutate(draft)}>

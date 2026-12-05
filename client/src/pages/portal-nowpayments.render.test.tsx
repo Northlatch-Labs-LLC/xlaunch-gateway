@@ -33,6 +33,12 @@ vi.mock('@/lib/customer-api', async (importOriginal) => {
       }
       if (path === '/wallets') return []
       if (path === '/keys') return []
+      if (path === '/harness-access' && !init?.method) {
+        return [{ id: 7, createdAt: '2026-12-05T10:00:00Z', expiresAt: '2026-12-06T10:00:00Z' }]
+      }
+      if (path === '/harness-access' && init?.method === 'POST') {
+        return { token: 'hl_test_token', expiresAt: '2026-12-06T10:00:00Z', url: 'https://harness.test/auth/access/hl_test_token' }
+      }
       if (path === '/invoices') return []
       if (path === '/ledger') return { balanceMicros, entries: [] }
       if (path === '/checkout') {
@@ -106,6 +112,8 @@ describe('signed-in Portal NOWPayments & Sandbox flow', () => {
     expect(text).toContain('SANDBOX TEST MODE')
     expect(text).toContain('Continue to NOWPayments Checkout')
     expect(text).toContain('Simulate Instant Test Payment')
+    expect(text).toContain('Hosted Xlaunch Harness')
+    expect(text).toContain('Session #7')
 
     const simBtn = Array.from(document.querySelectorAll('button')).find(
       b => b.textContent?.includes('Simulate Instant Test Payment'),

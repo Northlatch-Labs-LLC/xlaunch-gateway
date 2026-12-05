@@ -42,7 +42,7 @@ import {
   sendVerificationMail,
 } from '../services/mailer.js';
 import { createAdminRateLimiter } from '../middleware/rateLimit.js';
-import { balanceOf, ledgerFor, usdPerMillionTokens, billingEnabled } from '../services/billing.js';
+import { balanceOf, ledgerFor, usdPerMillionTokens, billingEnabled, suiUsdRate } from '../services/billing.js';
 import { paymentConfig, isBlockedWalletAddress } from '../services/payment-watcher.js';
 import {
   createNowPaymentsInvoice,
@@ -397,18 +397,22 @@ customerRouter.get('/me', requireCustomer, (req: Request, res: Response) => {
   const customer = current(req);
   const config = paymentConfig();
   const np = nowpaymentsConfig();
+  const currentSuiRate = suiUsdRate();
   res.json({
     email: customer.email,
     emailVerified: customer.emailVerified,
     balanceMicros: balanceOf(customer.id),
     billingEnabled: billingEnabled(),
     usdPerMillionTokens: usdPerMillionTokens(),
+    suiUsdRate: currentSuiRate,
     // The plan in force, or null for pay as you go. Null is a real answer, not
     // a missing one: an account that never subscribed holds no plan.
     plan: planFor(customer.id),
     // Where to send funds, so the portal never hardcodes an address.
+    // Omit treasury.sui while suiUsdRate <= 0 so customers cannot deposit SUI
+    // that would silently credit $0.00.
     treasury: {
-      sui: config.suiTreasury,
+      sui: currentSuiRate > 0 ? config.suiTreasury : null,
       evmChain: config.evmChain,
       evm: config.evmTreasury,
     },
