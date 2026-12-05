@@ -1021,6 +1021,8 @@
     "signIn": "Sign in",
     "signOut": "Sign out",
     "createAccount": "Create account",
+    "signupSuccessTitle": "Check your inbox",
+    "signupSuccessBody": "We mailed a verification link to {email}. Open it, then sign in — API keys and wallets unlock once your address is verified. The link works for 24 hours.",
     "signInDesc": "Sign in to manage your keys and balance.",
     "createAccountDesc": "Create an account to get an API key and add credit.",
     "email": "Email",

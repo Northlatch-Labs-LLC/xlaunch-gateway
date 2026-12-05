@@ -1021,6 +1021,8 @@
     "signIn": "Se connecter",
     "signOut": "Se déconnecter",
     "createAccount": "Créer un compte",
+    "signupSuccessTitle": "Consultez votre boîte mail",
+    "signupSuccessBody": "Nous vous avons envoyé un lien de vérification à {email}. Ouvrez-le, puis connectez-vous — les clés API et les portefeuilles se débloquent une fois votre adresse vérifiée. Le lien est valable 24 heures.",
     "signInDesc": "Connectez-vous pour gérer vos clés et votre solde.",
     "createAccountDesc": "Créez un compte pour obtenir une clé API et ajouter du crédit.",
     "email": "E-mail",

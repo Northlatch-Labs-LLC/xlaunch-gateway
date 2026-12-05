@@ -87,8 +87,14 @@ describe('customer email verification', () => {
 
   it('signs up unverified, mails a path-form link, and keeps wallets and keys waiting', async () => {
     const signup = await call(app, 'POST', '/customer-api/signup', { email: EMAIL, password: PASSWORD });
+    // No session leaves a signup: the mailed link is the way in, so the shape
+    // carries verificationRequired instead of a token.
     expect(signup.status).toBe(201);
-    session = signup.body?.token as string;
+    expect(signup.body?.token).toBeUndefined();
+    expect(signup.body?.verificationRequired).toBe(true);
+    const login = await call(app, 'POST', '/customer-api/login', { email: EMAIL, password: PASSWORD });
+    expect(login.status).toBe(200);
+    session = login.body?.token as string;
 
     const me = await call(app, 'GET', '/customer-api/me', undefined, session);
     expect(me.body?.emailVerified).toBe(false);
@@ -126,8 +132,9 @@ describe('customer email verification', () => {
   it('resends once and then holds the line for 60 seconds, server-side', async () => {
     // A second, still-unverified account to drive the resend path. Signup
     // itself mails the link, so the first resend is inside the cooldown.
-    const signup = await call(app, 'POST', '/customer-api/signup', { email: 'late@example.com', password: PASSWORD });
-    const late = signup.body?.token as string;
+    await call(app, 'POST', '/customer-api/signup', { email: 'late@example.com', password: PASSWORD });
+    const login = await call(app, 'POST', '/customer-api/login', { email: 'late@example.com', password: PASSWORD });
+    const late = login.body?.token as string;
     sent.length = 0;
 
     expect((await call(app, 'POST', '/customer-api/email-verification/resend', undefined, late)).status).toBe(429);
@@ -150,8 +157,9 @@ describe('customer email verification', () => {
   });
 
   it('refuses an expired or unknown verification link', async () => {
-    const signup = await call(app, 'POST', '/customer-api/signup', { email: 'stale@example.com', password: PASSWORD });
-    const stale = signup.body?.token as string;
+    await call(app, 'POST', '/customer-api/signup', { email: 'stale@example.com', password: PASSWORD });
+    const staleLogin = await call(app, 'POST', '/customer-api/login', { email: 'stale@example.com', password: PASSWORD });
+    const stale = staleLogin.body?.token as string;
     const token = linkFrom('/verify-email/').split('/').pop() ?? '';
     getDb().prepare('UPDATE customer_email_verifications SET expires_at_ms = ?').run(Date.now() - 1);
     expect((await call(app, 'GET', `/customer-api/verify-email/${token}`)).status).toBe(410);

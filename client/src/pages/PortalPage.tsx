@@ -192,6 +192,10 @@ function SignedOut({ onSignedIn }: { onSignedIn: () => void }) {
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [attempted, setAttempted] = useState(false)
+  // The address a just-created account waits on. Signup no longer signs the
+  // person in: the verification mail is the way in, so the form is replaced
+  // by an honest "check your inbox" panel.
+  const [signedUpEmail, setSignedUpEmail] = useState<string | null>(null)
 
   // Inline field feedback, the auth-gate pattern; the server stays
   // authoritative. Login only checks presence — an existing password of any
@@ -208,26 +212,54 @@ function SignedOut({ onSignedIn }: { onSignedIn: () => void }) {
       : null
 
   const submit = useMutation({
-    mutationFn: () => customerFetch<{ token: string }>(`/${mode}`, {
+    mutationFn: () => customerFetch<{ token?: string; email: string; verificationRequired?: boolean }>(`/${mode}`, {
       method: 'POST',
       body: JSON.stringify({ email: email.trim(), password }),
     }),
     meta: { silenceToast: true },
     onSuccess: (result) => {
-      setCustomerToken(result.token)
-      setError(null)
-      onSignedIn()
+      // A token means login; without one it is the new signup shape — an
+      // unverified account that waits for the mailed verification link.
+      if (result.token) {
+        setCustomerToken(result.token)
+        setError(null)
+        onSignedIn()
+      } else {
+        setSignedUpEmail(result.email)
+        setError(null)
+      }
     },
     onError: (err: unknown) => {
       // Map the statuses this surface actually produces to honest messages;
-      // anything else still shows the server's own words, never silence.
+      // anything else still shows the server's own words, never silence. A
+      // duplicate address answers like a success (202) on purpose, so there is
+      // nothing to distinguish here either.
       const status = (err as CustomerApiError).status
       if (status === 401) setError(t('portal.errorInvalidCredentials'))
-      else if (status === 409) setError(t('portal.errorEmailTaken'))
       else if (status === 400) setError(t('portal.errorInvalidInput'))
       else setError(err instanceof Error && err.message ? err.message : t('portal.errorUnexpected'))
     },
   })
+
+  if (signedUpEmail !== null) {
+    return (
+      <div className="min-h-screen">
+        {isCustomerHost() && <PortalHostHeader />}
+        <div className="mx-auto max-w-sm py-16">
+          <Panel title={t('portal.signupSuccessTitle')}>
+            <div className="space-y-3">
+              <p role="status" className="text-xs text-muted-foreground">
+                {t('portal.signupSuccessBody', { email: signedUpEmail })}
+              </p>
+              <Link to={`${modeBase}/signin`} className={`${buttonVariants()} w-full`} onClick={() => setSignedUpEmail(null)}>
+                {t('portal.backToSignIn')}
+              </Link>
+            </div>
+          </Panel>
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div className="min-h-screen">

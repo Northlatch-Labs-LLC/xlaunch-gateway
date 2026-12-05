@@ -108,8 +108,9 @@ describe('hosted harness access', () => {
     // No harness origin configured in this suite: the route says so rather
     // than pretending an email went out.
     expect(emailed.status).toBe(503);
+    // Signup is fail-closed on mail now: an account whose verification link
+    // could never be sent is not created at all.
     const signup = await call(app, 'POST', '/customer-api/signup', { email: 'welcome@example.com', password: PASSWORD });
-    expect(signup.status).toBe(201);
-    expect(signup.body?.harnessAccessUrl).toBeUndefined();
+    expect(signup.status).toBe(503);
   });
 });

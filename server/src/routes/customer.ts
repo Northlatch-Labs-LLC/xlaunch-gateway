@@ -21,6 +21,7 @@ import {
   createPasswordReset,
   deleteCustomerSession,
   issueEmailVerification,
+  normalizeEmail,
   validateCustomerSession,
   verifyCustomer,
   verifyEmailToken,
@@ -29,6 +30,7 @@ import {
 import { planFor } from '../services/customer-plan.js';
 import { mintHarnessAccess, verifyHarnessAccess } from '../services/harness-access.js';
 import {
+  mailConfig,
   sendHarnessAccessMail,
   sendPasswordResetMail,
   sendSignupMail,
@@ -120,18 +122,38 @@ customerRouter.post('/signup', (req: Request, res: Response) => {
     res.status(400).json({ error: { message: `A valid email and a password of at least ${String(MIN_PASSWORD_LENGTH)} characters are required` } });
     return;
   }
+  /*
+    Signup is fail-closed on mail. The emailed verification link IS the way an
+    account becomes useful — wallets and API keys wait for it, and so does the
+    password-reset flow — so a gateway that cannot send mail must not quietly
+    create an account that opens nothing. Whether a transport is configured is
+    exactly the check the mailer itself makes, asked BEFORE any row is created;
+    a half-configured transport (e.g. SMTP_PORT set but nonsense) counts as
+    unconfigured rather than crashing the route.
+  */
+  const origin = portalOrigin();
+  let mailReady = true;
+  try {
+    mailReady = mailConfig() !== null;
+  } catch {
+    mailReady = false;
+  }
+  if (origin === null || !mailReady) {
+    res.status(503).json({ error: { message: 'signup temporarily unavailable' } });
+    return;
+  }
   try {
     const customer = createCustomer(parsed.data.email, parsed.data.password);
     // The address has to prove itself before wallets or API keys move, and the
-    // proof rides the welcome mail as a path-form link. Mail is
-    // fire-and-forget: a slow or down SMTP host must not delay or fail a
-    // signup that already succeeded, and the portal banner plus its resend
-    // button remain the way in either way.
-    const origin = portalOrigin();
+    // proof rides the welcome mail as a path-form link. Mail stays
+    // fire-and-forget at the send step — a slow SMTP host must not hold the
+    // response — but the account that was just created is unverified, and the
+    // response carries no session: the client signs in after following the
+    // link, exactly as the shape below says.
     const issued = issueEmailVerification(customer.id);
-    const verifyUrl = origin === null || !issued.ok
-      ? null
-      : `${origin}/verify-email/${issued.verification.token}`;
+    const verifyUrl = issued.ok
+      ? `${origin}/verify-email/${issued.verification.token}`
+      : null;
     const access = mintHarnessAccess(customer.id);
     const harnessOriginUrl = harnessOrigin();
     const harnessAccessUrl = harnessOriginUrl === null
@@ -140,20 +162,68 @@ customerRouter.post('/signup', (req: Request, res: Response) => {
     if (verifyUrl !== null) {
       void sendSignupMail(customer.email, verifyUrl, harnessAccessUrl ?? null).catch(() => undefined);
     }
-    res.status(201).json({
-      token: createCustomerSession(customer.id),
-      email: customer.email,
-      harnessAccessUrl,
-    });
+    res.status(201).json({ email: customer.email, verificationRequired: true });
   } catch (error) {
     const code = (error as { code?: string }).code;
     if (code === 'email_taken') {
-      res.status(409).json({ error: { message: 'An account with that email already exists' } });
+      // The duplicate answer carries the SAME body as the success answer: an
+      // endpoint that distinguishes them is a way to ask this gateway which of
+      // a list of addresses has an account here. The account that does own the
+      // address gets the verification mail via the password-reset flow, which
+      // already handles exactly this.
+      res.status(202).json({ email: normalizeEmail(parsed.data.email), verificationRequired: true });
       return;
     }
     throw error;
   }
 });
+
+// ── Brute-force throttle ──────────────────────────────────────────────────
+// The admin surface's per-account limiter (routes/auth.ts), ported to the
+// customer login and keyed on email+IP, so one host spraying many addresses
+// still locks and one address's typos do not follow its owner across networks.
+// In-memory and bounded for the same reasons the admin one is; a lockout is
+// never evicted mid-lock.
+const MAX_LOGIN_ATTEMPTS = 5;
+const LOGIN_LOCKOUT_MS = 15 * 60 * 1000;
+const MAX_TRACKED_LOGIN_KEYS = 1000;
+const loginAttempts = new Map<string, { count: number; lockedUntil: number }>();
+
+function loginKey(email: string, req: Request): string {
+  // req.ip honours TRUST_PROXY when the deployment sets it; the raw socket
+  // peer is the fallback. Same derivation the /v1 rate limiter uses.
+  const ip = req.ip ?? req.socket.remoteAddress ?? 'unknown';
+  return `${normalizeEmail(email)}|${ip}`;
+}
+
+function isLoginLocked(key: string): boolean {
+  const a = loginAttempts.get(key);
+  return !!a && a.lockedUntil > Date.now();
+}
+
+function recordLoginFailure(key: string): void {
+  const a = loginAttempts.get(key) ?? { count: 0, lockedUntil: 0 };
+  a.count++;
+  if (a.count >= MAX_LOGIN_ATTEMPTS) {
+    a.lockedUntil = Date.now() + LOGIN_LOCKOUT_MS;
+    a.count = 0;
+  }
+  loginAttempts.delete(key);
+  loginAttempts.set(key, a);
+  if (loginAttempts.size > MAX_TRACKED_LOGIN_KEYS) {
+    const oldest = loginAttempts.keys().next().value;
+    if (oldest !== undefined) {
+      const entry = loginAttempts.get(oldest);
+      loginAttempts.delete(oldest);
+      // Never evict an entry that is actively locked out.
+      if (entry && entry.lockedUntil > Date.now()) loginAttempts.set(oldest, entry);
+    }
+  }
+}
+
+function clearLoginFailures(key: string): void {
+  loginAttempts.delete(key);
+}
 
 customerRouter.post('/login', (req: Request, res: Response) => {
   const parsed = credentialsSchema.safeParse(req.body);
@@ -161,11 +231,18 @@ customerRouter.post('/login', (req: Request, res: Response) => {
     res.status(400).json({ error: { message: 'Email and password are required' } });
     return;
   }
+  const key = loginKey(parsed.data.email, req);
   const customer = verifyCustomer(parsed.data.email, parsed.data.password);
-  if (!customer) {
+  if (!customer || isLoginLocked(key)) {
+    // The answer is word-for-word the wrong-password answer whether the pair
+    // was wrong, the account is locked, or both — lock state must not be an
+    // oracle, and even a correct password waits out the lock. Only a genuine
+    // wrong pair counts toward the next lock.
+    if (!customer) recordLoginFailure(key);
     res.status(401).json({ error: { message: 'Invalid email or password' } });
     return;
   }
+  clearLoginFailures(key);
   res.json({ token: createCustomerSession(customer.id), email: customer.email });
 });
 

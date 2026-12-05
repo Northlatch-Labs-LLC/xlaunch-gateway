@@ -199,10 +199,22 @@ the data volume first anyway.
 Be explicit with whoever operates this:
 
 - No TLS in the process. A reverse proxy is mandatory.
-- No invoicing or receipts. The ledger is the record; nothing generates a PDF
-  or emails anyone.
-- No email delivery at all: no verification, no password reset for customers.
-  A customer who forgets their password needs operator help.
+- No invoicing or receipts. The ledger is the record; nothing generates a PDF.
+- **Customer accounts ride on email.** Keys, wallets and the password-reset
+  flow all wait on a mailed verification or reset link. When no mail transport
+  is configured (`RESEND_API_KEY` or `SMTP_*`, plus `SMTP_FROM`) or
+  `XLAUNCH_PORTAL_URL` is unset, customer **signup answers `503` and creates
+  no account** — a gateway that cannot mail cannot onboard, and it says so
+  rather than signing people up to an account that opens nothing. With mail
+  configured, signup creates the account unverified and responds `201` with
+  `verificationRequired: true` and **no session token**; the customer signs in
+  after following the mailed link. Configure both before pointing customers at
+  the portal. A customer who forgets their password needs operator help only
+  while mail is unconfigured.
+- **Customer logins lock out**: 5 failed attempts per email+IP stop that pair
+  for 15 minutes. The locked answer is byte-identical to a wrong-password
+  answer, so lock state cannot be probed from outside. The admin dashboard has
+  the same limiter on its own login.
 - The SUI/USD rate is manual. There is no price feed.
 - Payment settlement is as fast as the poll, so up to sixty seconds.
 
