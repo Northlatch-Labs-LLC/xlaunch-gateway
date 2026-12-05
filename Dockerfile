@@ -19,7 +19,7 @@ COPY server/package.json ./server/
 COPY client/package.json ./client/
 COPY cli/package.json ./cli/
 
-RUN npm ci && npm i --no-save
+RUN npm ci
 
 FROM deps AS build
 WORKDIR /app
@@ -27,7 +27,7 @@ WORKDIR /app
 COPY . .
 
 RUN npm run build
-RUN npm prune --omit=dev
+RUN npm prune --omit=dev && mkdir -p /app/server/node_modules
 
 FROM ${NODE_IMAGE} AS runtime
 WORKDIR /app
