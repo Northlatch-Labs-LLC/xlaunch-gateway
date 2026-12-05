@@ -118,6 +118,31 @@ describe('payment watcher: Sui', () => {
     const row = getDb().prepare('SELECT status FROM payments WHERE tx_hash = ?').get(DIGEST) as { status: string };
     expect(row.status).toBe('credited');
   });
+
+  it('clears an expired Sui cursor and retries pagination from null', async () => {
+    setSetting('payments_sui_cursor', 'STALE_EXPIRED_CURSOR');
+    let calls = 0;
+    vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      calls += 1;
+      const payload = JSON.parse(String(init?.body ?? '{}')) as { variables?: { after?: string | null } };
+      if (calls === 1) {
+        expect(payload.variables?.after).toBe('STALE_EXPIRED_CURSOR');
+        return new Response(JSON.stringify({
+          errors: [{ message: 'Invalid cursor: ledger cursor has no position in ledger order; restart pagination without a cursor' }],
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      expect(payload.variables?.after).toBeNull();
+      return new Response(JSON.stringify(page(CHAIN_SUI_TYPE, 'FRESH_CURSOR_1')), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }));
+
+    const counts = await pollPayments();
+    expect(calls).toBe(2);
+    expect(counts.sui).toBe(1);
+    expect(getSetting('payments_sui_cursor')).toBe('FRESH_CURSOR_1');
+  });
 });
 
 describe('normalizeSuiAddress', () => {

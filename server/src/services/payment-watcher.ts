@@ -380,11 +380,7 @@ async function graphql(url: string, query: string, variables: Record<string, unk
  */
 async function pollSui(config: PaymentConfig): Promise<number> {
   if (!config.suiTreasury) return 0;
-  const after = getSetting(KEYS.suiCursor) ?? null;
-  const result = await graphql(config.suiRpc, SUI_TRANSFERS_QUERY, {
-    address: config.suiTreasury,
-    after,
-  }) as {
+  type SuiResult = {
     transactions?: {
       pageInfo?: { endCursor?: string | null };
       nodes?: {
@@ -399,6 +395,26 @@ async function pollSui(config: PaymentConfig): Promise<number> {
       }[];
     };
   };
+  const after = getSetting(KEYS.suiCursor) || null;
+  let result: SuiResult;
+  try {
+    result = await graphql(config.suiRpc, SUI_TRANSFERS_QUERY, {
+      address: config.suiTreasury,
+      after,
+    }) as SuiResult;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (after !== null && /invalid cursor|restart pagination without a cursor/i.test(message)) {
+      console.warn('[payments] Sui cursor expired upstream; restarting pagination without cursor');
+      setSetting(KEYS.suiCursor, '');
+      result = await graphql(config.suiRpc, SUI_TRANSFERS_QUERY, {
+        address: config.suiTreasury,
+        after: null,
+      }) as SuiResult;
+    } else {
+      throw error;
+    }
+  }
 
   const treasury = normalizeSuiAddress(config.suiTreasury);
   let recorded = 0;
@@ -483,15 +499,30 @@ async function pollSingleEvmChain(params: {
   // the operator configured payments belongs to nobody here.
   const from = stored ? BigInt(stored) + 1n : (head > MAX_EVM_BLOCK_SPAN ? head - MAX_EVM_BLOCK_SPAN : 0n);
   if (from > head) return 0;
-  const to = from + MAX_EVM_BLOCK_SPAN < head ? from + MAX_EVM_BLOCK_SPAN : head;
-
   const paddedTreasury = `0x${params.treasury.replace(/^0x/, '').padStart(64, '0')}`;
-  const logs = await rpc(params.rpcUrl, 'eth_getLogs', [{
-    fromBlock: `0x${from.toString(16)}`,
-    toBlock: `0x${to.toString(16)}`,
-    address: params.usdcContract,
-    topics: [TRANSFER_TOPIC, null, paddedTreasury],
-  }]) as { transactionHash: string; topics: string[]; data: string }[];
+  let to = from + MAX_EVM_BLOCK_SPAN < head ? from + MAX_EVM_BLOCK_SPAN : head;
+  let logs: { transactionHash: string; topics: string[]; data: string }[];
+  try {
+    logs = await rpc(params.rpcUrl, 'eth_getLogs', [{
+      fromBlock: `0x${from.toString(16)}`,
+      toBlock: `0x${to.toString(16)}`,
+      address: params.usdcContract,
+      topics: [TRANSFER_TOPIC, null, paddedTreasury],
+    }]) as { transactionHash: string; topics: string[]; data: string }[];
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (to - from > 250n && /429|range|limit/i.test(message)) {
+      to = from + 250n;
+      logs = await rpc(params.rpcUrl, 'eth_getLogs', [{
+        fromBlock: `0x${from.toString(16)}`,
+        toBlock: `0x${to.toString(16)}`,
+        address: params.usdcContract,
+        topics: [TRANSFER_TOPIC, null, paddedTreasury],
+      }]) as { transactionHash: string; topics: string[]; data: string }[];
+    } else {
+      throw error;
+    }
+  }
 
   let recorded = 0;
   for (const log of logs) {

@@ -260,5 +260,5 @@ Every green `CI` run on `main` builds and smoke-tests (`/livez`, `/api/ping`, `/
 
 Before every swap, `scripts/deploy-gridframes.sh`:
 1. Archives `docker-compose.yaml`, `.env` (`0600`), and `boeymudqqkbrpkuxixphjcwh-gateway-data` into `~/gridframes-server/backups/gateway-<timestamp>-<prev_tag>/`.
-2. Ensures `PUBLIC_URL=https://gateway.xlaunch.work` and `DISABLE_ADMIN_SURFACE=true` are set in `.env`.
-3. Recreates the container with `--pull never`, updates `xlaunch-db`, verifies `/livez` (`200`), `/portal` (`200`), `/api/auth/status` (`404`), and non-regressing SQLite row counts, and automatically rolls back if any gate fails.
+2. Ensures `PUBLIC_URL=https://gateway.xlaunch.work` and `DISABLE_ADMIN_SURFACE=${DISABLE_ADMIN_SURFACE:-false}` are set in `.env` (`false` keeps operator browser sign-in live at `https://gateway.xlaunch.work/admin` behind password + IP rate limit + 5-attempt lockout; pass `DISABLE_ADMIN_SURFACE=true` to lock down headless deployments).
+3. Marks `boeymudqqkbrpkuxixphjcwh-gateway-data` as `external: true` in `docker-compose.yaml`, recreates the container with `--pull never`, updates `xlaunch-db`, verifies `/livez` (`200`), `/portal` (`200`), `/api/auth/status` (`200` when enabled or `404` when `DISABLE_ADMIN_SURFACE=true`), and non-regressing SQLite row counts, and automatically rolls back if any gate fails.

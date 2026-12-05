@@ -15,6 +15,7 @@ APP_DIR="/Users/gridframe/gridframes-server/vm-docker/extract/applications/appli
 VOLUME_NAME="${APP_UUID}-gateway-data"
 REGISTRY_IMAGE="localhost:5000/xlaunch/gateway"
 PUBLIC_BASE_URL="${PUBLIC_BASE_URL:-https://gateway.xlaunch.work}"
+DISABLE_ADMIN_SURFACE_VAL="${DISABLE_ADMIN_SURFACE:-false}"
 
 REMOTE_PATH_EXPORT='export PATH="/usr/local/bin:/opt/homebrew/bin:$HOME/.orbstack/bin:$PATH"'
 
@@ -120,10 +121,11 @@ remote_swap() {
       fi
     }
     ensure_env 'PUBLIC_URL' '${PUBLIC_BASE_URL}'
-    ensure_env 'DISABLE_ADMIN_SURFACE' 'true'
+    ensure_env 'DISABLE_ADMIN_SURFACE' '${DISABLE_ADMIN_SURFACE_VAL}'
     chmod 600 .env
 
     sed -i '' -E \"s|^([[:space:]]*image:[[:space:]]*)'?[^' ]+'?|\\1'${REGISTRY_IMAGE}:${target_tag}'|\" docker-compose.yaml
+    sed -i '' -E \"s|^([[:space:]]*)external:[[:space:]]*false|\\1external: true|\" docker-compose.yaml
 
     rollback_swap() {
       echo 'ERROR: post-swap verification failed; rolling back to' \"\$prev_tag\" >&2
@@ -151,6 +153,10 @@ remote_swap() {
 
     portal_code=\$(curl -sk -o /dev/null -w '%{http_code}' -H 'Host: gateway.xlaunch.work' https://127.0.0.1:443/portal)
     admin_code=\$(curl -sk -o /dev/null -w '%{http_code}' -H 'Host: gateway.xlaunch.work' https://127.0.0.1:443/api/auth/status)
+    expected_admin_code='200'
+    if [ '${DISABLE_ADMIN_SURFACE_VAL}' = 'true' ]; then
+      expected_admin_code='404'
+    fi
     post_customers=\$(docker exec \"\$new_cid\" node -e '
       const fs = require(\"fs\"), path = require(\"path\"), Database = require(\"better-sqlite3\");
       const dbFile = fs.readdirSync(\"/app/server/data\").find(f => f.endsWith(\".db\"));
@@ -159,7 +165,7 @@ remote_swap() {
     ')
     echo \"Post-swap gates: /livez=200 /portal=\$portal_code /api/auth/status=\$admin_code customers=\$post_customers\"
     [ \"\$portal_code\" = '200' ] || { rollback_swap; exit 1; }
-    [ \"\$admin_code\" = '404' ] || { rollback_swap; exit 1; }
+    [ \"\$admin_code\" = \"\$expected_admin_code\" ] || { rollback_swap; exit 1; }
     [ \"\$post_customers\" -ge \"\$pre_customers\" ] || { rollback_swap; exit 1; }
     echo \"Deploy verified cleanly on ${SLVDEV_HOST}: tag=${target_tag}\"
   "
