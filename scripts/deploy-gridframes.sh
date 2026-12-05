@@ -16,6 +16,7 @@ VOLUME_NAME="${APP_UUID}-gateway-data"
 REGISTRY_IMAGE="localhost:5000/xlaunch/gateway"
 PUBLIC_BASE_URL="${PUBLIC_BASE_URL:-https://gateway.xlaunch.work}"
 DISABLE_ADMIN_SURFACE_VAL="${DISABLE_ADMIN_SURFACE:-false}"
+DASHBOARD_ORIGINS_VAL="${DASHBOARD_ORIGINS:-https://xlaunch.work,https://www.xlaunch.work,https://gateway.xlaunch.work}"
 
 REMOTE_PATH_EXPORT='export PATH="/usr/local/bin:/opt/homebrew/bin:$HOME/.orbstack/bin:$PATH"'
 
@@ -122,6 +123,7 @@ remote_swap() {
     }
     ensure_env 'PUBLIC_URL' '${PUBLIC_BASE_URL}'
     ensure_env 'DISABLE_ADMIN_SURFACE' '${DISABLE_ADMIN_SURFACE_VAL}'
+    ensure_env 'DASHBOARD_ORIGINS' '${DASHBOARD_ORIGINS_VAL}'
     chmod 600 .env
 
     sed -i '' -E \"s|^([[:space:]]*image:[[:space:]]*)'?[^' ]+'?|\\1'${REGISTRY_IMAGE}:${target_tag}'|\" docker-compose.yaml
@@ -167,6 +169,11 @@ remote_swap() {
     [ \"\$portal_code\" = '200' ] || { rollback_swap; exit 1; }
     [ \"\$admin_code\" = \"\$expected_admin_code\" ] || { rollback_swap; exit 1; }
     [ \"\$post_customers\" -ge \"\$pre_customers\" ] || { rollback_swap; exit 1; }
+    cors_apex=\$(curl -skI -H 'Host: gateway.xlaunch.work' -H 'Origin: https://xlaunch.work' https://127.0.0.1:443/customer-api/me | tr -d '\\r' | awk -F': ' 'tolower(\$1)==\"access-control-allow-origin\"{print \$2}')
+    cors_www=\$(curl -skI -H 'Host: gateway.xlaunch.work' -H 'Origin: https://www.xlaunch.work' https://127.0.0.1:443/customer-api/me | tr -d '\\r' | awk -F': ' 'tolower(\$1)==\"access-control-allow-origin\"{print \$2}')
+    echo \"Post-swap CORS: apex=\${cors_apex:-<missing>} www=\${cors_www:-<missing>}\"
+    [ \"\$cors_apex\" = 'https://xlaunch.work' ] || { rollback_swap; exit 1; }
+    [ \"\$cors_www\" = 'https://www.xlaunch.work' ] || { rollback_swap; exit 1; }
     echo \"Deploy verified cleanly on ${SLVDEV_HOST}: tag=${target_tag}\"
   "
 }
