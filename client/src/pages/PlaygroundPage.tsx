@@ -1,7 +1,8 @@
 import { useState, useRef, useEffect } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowUp, ChevronRight, CircleAlert, FileText, Paperclip, X } from 'lucide-react'
-import { apiFetch } from '@/lib/api'
+import { ArrowUp, ChevronRight, CircleAlert, FileText, Paperclip, RotateCcw, X } from 'lucide-react'
+import { apiFetch, clearToken, getToken, UNAUTHORIZED_EVENT } from '@/lib/api'
+import { useUnifiedKeyMeta } from '@/lib/unified-key'
 import { Button } from '@/components/ui/button'
 import { buildModelOptions } from '@/lib/model-groups'
 import type { Chain } from '@/components/chain-manager'
@@ -251,10 +252,7 @@ export default function PlaygroundPage() {
     queryClient.invalidateQueries({ queryKey: ['playground-conversations'] })
   }
 
-  const { data: keyData } = useQuery<{ apiKey: string }>({
-    queryKey: ['unified-key'],
-    queryFn: () => apiFetch('/api/settings/api-key'),
-  })
+  const { apiKey: unlockedUnifiedKey } = useUnifiedKeyMeta()
 
   const { data: fallbackEntries = [] } = useQuery<FallbackEntry[]>({
     queryKey: ['fallback'],
@@ -373,7 +371,7 @@ export default function PlaygroundPage() {
   // one PUT. Called when a response FINISHES (never per delta) and on
   // rename/clear. A failure is logged and dropped: the transcript on screen is
   // the source of truth, and the next exchange saves it again.
-  const persistConversation = async (msgs: ChatMessage[]) => {
+  const persistConversation = async (msgs: ChatMessage[], modelOverride?: string) => {
     const id = await conversationIdFor(msgs)
     if (id === null) return
     try {
@@ -382,7 +380,7 @@ export default function PlaygroundPage() {
         // non-empty for good, so it is never recomputed over.
         title: titleRef.current || autoTitle(msgs),
         messages: toStoredMessages(msgs),
-        model: selectedModel,
+        model: modelOverride ?? selectedModel,
         systemPrompt: systemPrompt.trim() || null,
       })
       if (conversationIdRef.current === id) titleRef.current = saved.title
@@ -506,7 +504,12 @@ export default function PlaygroundPage() {
   // Read a fusion SSE stream, updating the assistant message in place as panel
   // answers + the judge arrive (additive `_fusion` frames) and the final answer
   // streams as content deltas.
-  const streamFusion = async (stream: ReadableStream<Uint8Array>, baseMessages: ChatMessage[], start: number) => {
+  const streamFusion = async (
+    stream: ReadableStream<Uint8Array>,
+    baseMessages: ChatMessage[],
+    start: number,
+    modelUsed?: string,
+  ) => {
     const reader = stream.getReader()
     const dec = new TextDecoder()
     let buf = ''
@@ -538,17 +541,27 @@ export default function PlaygroundPage() {
         if (!tl.startsWith('data:')) continue
         const d = tl.slice(5).trim()
         if (d === '[DONE]') continue
-        let obj: any
-        try { obj = JSON.parse(d) } catch { continue }
+        let obj: {
+          _fusion?: { event: string; platform: string; model: string; status?: 'ok' | 'failed'; content?: string; error?: string }
+          error?: { message?: string }
+          choices?: { delta?: { content?: string } }[]
+        }
+        try { obj = JSON.parse(d) as typeof obj } catch { continue }
         if (obj._fusion) {
           if (obj._fusion.event === 'panel') {
-            panel.push({ platform: obj._fusion.platform, model: obj._fusion.model, status: obj._fusion.status, content: obj._fusion.content, error: obj._fusion.error })
+            panel.push({
+              platform: obj._fusion.platform,
+              model: obj._fusion.model,
+              status: obj._fusion.status ?? 'ok',
+              content: obj._fusion.content,
+              error: obj._fusion.error,
+            })
           } else if (obj._fusion.event === 'judge') {
             judge = { platform: obj._fusion.platform, model: obj._fusion.model }
           }
           flush(true)
         } else if (obj.error) {
-          finalContent = `${t('playground.errorPrefix')} ${obj.error.message}`
+          finalContent = `${t('playground.errorPrefix')} ${obj.error.message ?? t('common.unknownError')}`
           flush(true)
         } else if (obj.choices) {
           const delta = obj.choices[0]?.delta?.content
@@ -557,7 +570,7 @@ export default function PlaygroundPage() {
       }
     }
     // The exchange is complete: one save, here, never per delta.
-    await persistConversation(flush(false))
+    await persistConversation(flush(false), modelUsed)
   }
 
   // Read a plain (non-fusion) OpenAI chat stream, filling the assistant bubble
@@ -571,6 +584,7 @@ export default function PlaygroundPage() {
     start: number,
     routedVia: string | null,
     fallbackAttempts: string | null,
+    modelUsed?: string,
   ) => {
     const via = routedVia
       ? { platform: routedVia.split('/')[0], model: routedVia.split('/').slice(1).join('/') }
@@ -610,7 +624,7 @@ export default function PlaygroundPage() {
       onError: message => { failure = message; flush(true) },
     })
     // The exchange is complete: one save, here, never per delta.
-    await persistConversation(flush(false))
+    await persistConversation(flush(false), modelUsed)
   }
 
   // Stage dropped/pasted/picked files. Every rejection is reported by name so a
@@ -659,24 +673,8 @@ export default function PlaygroundPage() {
 
   const removeAttachment = (id: string) => setAttachments(prev => prev.filter(a => a.id !== id))
 
-  const handleSend = async () => {
-    const text = input.trim()
-    if ((!text && attachments.length === 0) || loading) return
-
-    // Text-like files are inlined into the prompt; images ride along as data
-    // URIs and become `image_url` parts in the request envelope below.
-    const userMsg: ChatMessage = {
-      role: 'user',
-      content: composeText(text, attachments),
-      ...(pendingImages.length > 0 ? { images: pendingImages } : {}),
-    }
-    const newMessages = [...messages, userMsg]
-    // Your own message always brings the transcript back down, however far up
-    // you had scrolled to read.
-    followRef.current = true
-    setMessages(newMessages)
-    setInput('')
-    setAttachments([])
+  const dispatchCompletion = async (targetMessages: ChatMessage[], modelOverride?: string) => {
+    const activeModel = modelOverride ?? selectedModel
     setLoading(true)
     inputRef.current?.focus()
 
@@ -684,25 +682,27 @@ export default function PlaygroundPage() {
     // the page — so a visit that sends nothing leaves no trace in the sidebar.
     // Not awaited: the create runs alongside the completion, and every save
     // below waits on the same memoised promise.
-    void conversationIdFor(newMessages)
+    void conversationIdFor(targetMessages)
 
     try {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-      if (keyData?.apiKey) headers['Authorization'] = `Bearer ${keyData.apiKey}`
+      if (unlockedUnifiedKey) headers['Authorization'] = `Bearer ${unlockedUnifiedKey}`
+      const dashToken = getToken()
+      if (dashToken) headers['X-Dashboard-Token'] = dashToken
 
-      const isFusion = selectedModel === 'fusion'
+      const isFusion = activeModel === 'fusion'
       const sysPrompt = systemPrompt.trim()
-      const body: any = {
+      const body: Record<string, unknown> = {
         messages: [
           ...(sysPrompt ? [{ role: 'system', content: sysPrompt }] : []),
-          ...newMessages.map(m => ({ role: m.role, content: toMessageContent(m.content, m.images) })),
+          ...targetMessages.map(m => ({ role: m.role, content: toMessageContent(m.content, m.images) })),
         ],
         // Only the knobs switched on in the settings rail: temperature, top_p
         // and max_tokens, spelled as /v1/chat/completions parses them. An
         // untouched rail adds nothing at all, leaving provider defaults alone.
         ...samplingRequestParams(sampling),
       }
-      if (selectedModel !== 'auto') body.model = selectedModel
+      if (activeModel !== 'auto') body.model = activeModel
       // Everything streams: fusion so you can watch the panel and the judge
       // arrive, every other model so the answer appears token by token instead
       // of after a silent minute.
@@ -727,20 +727,24 @@ export default function PlaygroundPage() {
 
       if (!res.ok) {
         const err = await res.json().catch(() => ({ error: { message: `HTTP ${res.status}` } }))
+        if (res.status === 401 && err.error?.type === 'authentication_error' && !unlockedUnifiedKey) {
+          clearToken()
+          window.dispatchEvent(new CustomEvent(UNAUTHORIZED_EVENT))
+        }
         // A refused request still ends an exchange, and the question that
         // provoked it is worth keeping — save the error bubble along with it.
-        const failed: ChatMessage[] = [...newMessages, {
+        const failed: ChatMessage[] = [...targetMessages, {
           role: 'assistant',
           isError: true,
           content: err.error?.message ?? t('common.unknownError'),
         }]
         setMessages(failed)
-        await persistConversation(failed)
+        await persistConversation(failed, activeModel)
         return
       }
 
       if (isFusion && res.body) {
-        await streamFusion(res.body, newMessages, start)
+        await streamFusion(res.body, targetMessages, start, activeModel)
         return
       }
 
@@ -749,7 +753,7 @@ export default function PlaygroundPage() {
       // fall back to the buffered path rather than trusting that: a proxy in
       // front of us, or a future non-streaming route, can still hand back JSON.
       if (!isFusion && res.body && (res.headers.get('Content-Type') ?? '').includes('text/event-stream')) {
-        await streamChat(res.body, newMessages, start, routedVia, fallbackAttempts)
+        await streamChat(res.body, targetMessages, start, routedVia, fallbackAttempts, activeModel)
         return
       }
 
@@ -767,7 +771,7 @@ export default function PlaygroundPage() {
         | { panel: { platform: string; model: string }[]; judge: { platform: string; model: string } | null }
         | undefined
 
-      const answered: ChatMessage[] = [...newMessages, {
+      const answered: ChatMessage[] = [...targetMessages, {
         role: 'assistant',
         content,
         meta: {
@@ -780,23 +784,63 @@ export default function PlaygroundPage() {
         },
       }]
       setMessages(answered)
-      await persistConversation(answered)
-    } catch (err: any) {
+      await persistConversation(answered, activeModel)
+    } catch (err: unknown) {
       // Clearing the chat (or leaving the page) aborts the stream on purpose —
       // that is not a failure to report, and the transcript it belonged to is
       // already gone.
-      if (err?.name === 'AbortError') return
-      const failed: ChatMessage[] = [...newMessages, {
+      if (err instanceof Error && err.name === 'AbortError') return
+      const failed: ChatMessage[] = [...targetMessages, {
         role: 'assistant',
         isError: true,
-        content: err.message,
+        content: err instanceof Error ? err.message : t('common.unknownError'),
       }]
       setMessages(failed)
-      await persistConversation(failed)
+      await persistConversation(failed, activeModel)
     } finally {
       setLoading(false)
       setTimeout(() => inputRef.current?.focus(), 0)
     }
+  }
+
+  const handleSend = async () => {
+    const text = input.trim()
+    if ((!text && attachments.length === 0) || loading) return
+
+    // Text-like files are inlined into the prompt; images ride along as data
+    // URIs and become `image_url` parts in the request envelope below.
+    const userMsg: ChatMessage = {
+      role: 'user',
+      content: composeText(text, attachments),
+      ...(pendingImages.length > 0 ? { images: pendingImages } : {}),
+    }
+    const newMessages = [...messages, userMsg]
+    // Your own message always brings the transcript back down, however far up
+    // you had scrolled to read.
+    followRef.current = true
+    setMessages(newMessages)
+    setInput('')
+    setAttachments([])
+    await dispatchCompletion(newMessages)
+  }
+
+  const handleRetryError = async (errorIndex: number) => {
+    if (loading) return
+    const targetMessages = messages.slice(0, errorIndex)
+    if (!targetMessages.some(m => m.role === 'user')) return
+    followRef.current = true
+    setMessages(targetMessages)
+    await dispatchCompletion(targetMessages)
+  }
+
+  const handleRetryWithAuto = async (errorIndex: number) => {
+    if (loading) return
+    const targetMessages = messages.slice(0, errorIndex)
+    if (!targetMessages.some(m => m.role === 'user')) return
+    pickModel('auto')
+    followRef.current = true
+    setMessages(targetMessages)
+    await dispatchCompletion(targetMessages, 'auto')
   }
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -933,9 +977,34 @@ export default function PlaygroundPage() {
                           {msg.isError ? (
                             <div className="flex items-start gap-2">
                               <CircleAlert className="mt-0.5 size-4 shrink-0" />
-                              <div className="min-w-0">
-                                <p className="font-medium">{t('playground.errorTitle')}</p>
-                                <p className="whitespace-pre-wrap break-words">{msg.content}</p>
+                              <div className="min-w-0 space-y-2">
+                                <div>
+                                  <p className="font-medium">{t('playground.errorTitle')}</p>
+                                  <p className="whitespace-pre-wrap break-words">{msg.content}</p>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="xs"
+                                    disabled={loading}
+                                    onClick={() => void handleRetryError(i)}
+                                  >
+                                    <RotateCcw className="size-3 mr-1" />
+                                    {t('playground.retryTurn')}
+                                  </Button>
+                                  {selectedModel !== 'auto' && (
+                                    <Button
+                                      type="button"
+                                      variant="secondary"
+                                      size="xs"
+                                      disabled={loading}
+                                      onClick={() => void handleRetryWithAuto(i)}
+                                    >
+                                      {t('playground.retryWithAuto')}
+                                    </Button>
+                                  )}
+                                </div>
                               </div>
                             </div>
                           ) : msg.role === 'assistant' ? (

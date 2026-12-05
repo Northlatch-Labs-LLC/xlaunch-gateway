@@ -23,6 +23,7 @@ import {
   USD,
 } from '../services/billing.js';
 import { paymentConfig, pollPayments, setPaymentConfig } from '../services/payment-watcher.js';
+import { nowpaymentsConfig, setNowPaymentsConfig } from '../services/nowpayments.js';
 
 export const billingAdminRouter = Router();
 
@@ -33,10 +34,16 @@ const settingsSchema = z.object({
   paymentsEnabled: z.boolean().optional(),
   suiTreasury: z.string().trim().max(120).optional(),
   suiRpc: z.string().trim().url().max(300).optional(),
-  evmChain: z.enum(['ethereum', 'base']).optional(),
+  evmChain: z.enum(['ethereum', 'base', 'both']).optional(),
   evmTreasury: z.string().trim().max(120).optional(),
   evmRpc: z.string().trim().url().max(300).optional(),
   evmUsdc: z.string().trim().max(120).optional(),
+  ethereumRpc: z.union([z.string().trim().url().max(300), z.literal('')]).optional(),
+  ethereumUsdc: z.string().trim().max(120).optional(),
+  nowpaymentsEnabled: z.boolean().optional(),
+  nowpaymentsSandbox: z.boolean().optional(),
+  nowpaymentsMinUsd: z.number().int().min(1).max(10_000).optional(),
+  nowpaymentsMaxUsd: z.number().int().min(1).max(1_000_000).optional(),
 });
 
 // A manual adjustment in whole dollars, positive to grant credit and negative
@@ -53,6 +60,7 @@ const adjustSchema = z.object({
  */
 function currentSettings() {
   const payments = paymentConfig();
+  const np = nowpaymentsConfig();
   return {
     billingEnabled: billingEnabled(),
     usdPerMillionTokens: usdPerMillionTokens(),
@@ -64,6 +72,14 @@ function currentSettings() {
     evmTreasury: payments.evmTreasury,
     evmRpc: payments.evmRpc,
     evmUsdc: payments.evmUsdc,
+    ethereumRpc: payments.ethereumRpc,
+    ethereumUsdc: payments.ethereumUsdc,
+    nowpaymentsEnabled: np.enabled,
+    nowpaymentsSandbox: np.sandbox,
+    nowpaymentsMinUsd: np.minUsd,
+    nowpaymentsMaxUsd: np.maxUsd,
+    nowpaymentsApiKeySet: np.apiKeySet,
+    nowpaymentsIpnSecretSet: np.ipnSecretSet,
   };
 }
 
@@ -89,6 +105,14 @@ billingAdminRouter.put('/settings', (req: Request, res: Response) => {
     ...patch.evmTreasury === undefined ? {} : { evmTreasury: patch.evmTreasury },
     ...patch.evmRpc === undefined ? {} : { evmRpc: patch.evmRpc },
     ...patch.evmUsdc === undefined ? {} : { evmUsdc: patch.evmUsdc },
+    ...patch.ethereumRpc === undefined ? {} : { ethereumRpc: patch.ethereumRpc },
+    ...patch.ethereumUsdc === undefined ? {} : { ethereumUsdc: patch.ethereumUsdc },
+  });
+  setNowPaymentsConfig({
+    ...patch.nowpaymentsEnabled === undefined ? {} : { enabled: patch.nowpaymentsEnabled },
+    ...patch.nowpaymentsSandbox === undefined ? {} : { sandbox: patch.nowpaymentsSandbox },
+    ...patch.nowpaymentsMinUsd === undefined ? {} : { minUsd: patch.nowpaymentsMinUsd },
+    ...patch.nowpaymentsMaxUsd === undefined ? {} : { maxUsd: patch.nowpaymentsMaxUsd },
   });
   res.json(currentSettings());
 });
@@ -178,6 +202,12 @@ billingAdminRouter.delete('/customers/:id', (req: Request, res: Response) => {
   const remove = db.transaction(() => {
     db.prepare('DELETE FROM client_profile_usage WHERE profile_id IN (SELECT id FROM client_profiles WHERE customer_id = ?)').run(id);
     db.prepare('DELETE FROM client_profiles WHERE customer_id = ?').run(id);
+    db.prepare('DELETE FROM customer_invoices WHERE customer_id = ?').run(id);
+    db.prepare('DELETE FROM customer_harness_access WHERE customer_id = ?').run(id);
+    db.prepare('DELETE FROM customer_password_resets WHERE customer_id = ?').run(id);
+    db.prepare('DELETE FROM customer_email_verifications WHERE customer_id = ?').run(id);
+    db.prepare('DELETE FROM customer_wallet_challenges WHERE customer_id = ?').run(id);
+    db.prepare('DELETE FROM service_charges WHERE customer_id = ?').run(id);
     db.prepare('DELETE FROM billing_ledger WHERE customer_id = ?').run(id);
     db.prepare('DELETE FROM customer_wallets WHERE customer_id = ?').run(id);
     db.prepare('DELETE FROM customer_sessions WHERE customer_id = ?').run(id);

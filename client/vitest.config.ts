@@ -2,10 +2,10 @@
 // Tailwind plugins are pointless for unit tests). Most tests are plain
 // TypeScript and run in the default node environment — no jsdom.
 //
-// The exception is the chart-axis render test, which mounts a real recharts
-// chart to prove the axis props actually reach recharts. That single file
-// opts into jsdom with an `@vitest-environment jsdom` docblock, so we only pay
-// for a DOM where one is genuinely needed.
+// Component render tests (chart-axis, auth-gate, landing, routes-entry,
+// portal-nowpayments) mount real React components and opt into jsdom
+// per-file with `@vitest-environment jsdom`, so we only pay for a DOM where
+// one is genuinely needed.
 //
 // Two things about that jsdom dependency are deliberate and easy to undo by
 // accident:

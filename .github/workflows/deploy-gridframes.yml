@@ -1,0 +1,149 @@
+name: Build & Deploy to GridFrames (slvdev)
+
+# Builds and smoke-tests the gateway container image from the exact commit CI
+# validated, publishes it to GHCR, and optionally swaps the live container on
+# slvdev (Tailscale 100.80.196.5) when Tailscale + SSH deploy secrets exist.
+
+on:
+  workflow_dispatch:
+    inputs:
+      deploy_slvdev:
+        description: Deploy built image to slvdev via Tailscale after publishing
+        type: boolean
+        required: false
+        default: true
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: deploy-gridframes-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish-image:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    outputs:
+      short_sha: ${{ steps.meta.outputs.short_sha }}
+      image_ref: ${{ steps.meta.outputs.image_ref }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.ref }}
+
+      - name: Derive image tag
+        id: meta
+        run: |
+          SHORT_SHA=$(git rev-parse --short=7 HEAD)
+          IMAGE_REPO="ghcr.io/${GITHUB_REPOSITORY,,}"
+          echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "image_ref=${IMAGE_REPO}:${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "image_repo=${IMAGE_REPO}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build container image
+        run: |
+          docker build \
+            -t "${{ steps.meta.outputs.image_ref }}" \
+            -t "${{ steps.meta.outputs.image_repo }}:main" .
+
+      - name: Smoke-test container (/livez and /api/ping)
+        run: |
+          CID=$(docker run -d -p 127.0.0.1:3099:3001 \
+            -e ENCRYPTION_KEY=0000000000000000000000000000000000000000000000000000000000000000 \
+            -e DISABLE_ADMIN_SURFACE=true \
+            "${{ steps.meta.outputs.image_ref }}")
+          trap 'docker rm -f "$CID" >/dev/null 2>&1 || true' EXIT
+          for _ in $(seq 1 20); do
+            if [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3099/livez)" = "200" ]; then
+              break
+            fi
+            sleep 1
+          done
+          [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3099/livez)" = "200" ]
+          [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3099/api/ping)" = "200" ]
+          [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3099/api/auth/status)" = "404" ]
+
+      - name: Push image to GHCR
+        run: |
+          docker push "${{ steps.meta.outputs.image_ref }}"
+          docker push "${{ steps.meta.outputs.image_repo }}:main"
+
+  deploy-slvdev:
+    needs: publish-image
+    if: github.event_name != 'workflow_dispatch' || github.event.inputs.deploy_slvdev == 'true'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.ref }}
+
+      - name: Check Tailscale + SSH secret readiness
+        id: secrets
+        env:
+          HAS_TS_ID: ${{ secrets.TS_OAUTH_CLIENT_ID != '' }}
+          HAS_TS_SECRET: ${{ secrets.TS_OAUTH_SECRET != '' }}
+          HAS_SSH_KEY: ${{ secrets.SLVDEV_SSH_PRIVATE_KEY != '' }}
+        run: |
+          if [ "$HAS_TS_ID" = "true" ] && [ "$HAS_TS_SECRET" = "true" ] && [ "$HAS_SSH_KEY" = "true" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "### slvdev remote swap skipped (configure secrets to automate)"
+              echo "Image \`${{ needs.publish-image.outputs.image_ref }}\` is built and published."
+              echo "Add repository/environment secrets \`TS_OAUTH_CLIENT_ID\`, \`TS_OAUTH_SECRET\`, and \`SLVDEV_SSH_PRIVATE_KEY\`, or run \`./scripts/deploy-gridframes.sh --deploy\` directly over Tailscale."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Connect to Tailscale
+        if: steps.secrets.outputs.ready == 'true'
+        uses: tailscale/github-action@v3
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+
+      - name: Pull image to slvdev registry & swap GridFrames container
+        if: steps.secrets.outputs.ready == 'true'
+        env:
+          SSH_KEY: ${{ secrets.SLVDEV_SSH_PRIVATE_KEY }}
+          IMAGE_REF: ${{ needs.publish-image.outputs.image_ref }}
+          SHORT_SHA: ${{ needs.publish-image.outputs.short_sha }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_ACTOR: ${{ github.actor }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_slvdev
+          chmod 600 ~/.ssh/id_slvdev
+          ssh-keyscan -H 100.80.196.5 >> ~/.ssh/known_hosts 2>/dev/null
+          cat > ~/.ssh/config <<'EOF'
+          Host slvdev
+            HostName 100.80.196.5
+            User gridframe
+            IdentityFile ~/.ssh/id_slvdev
+            IdentitiesOnly yes
+          EOF
+          chmod 600 ~/.ssh/config
+
+          ssh slvdev 'export PATH="/usr/local/bin:/opt/homebrew/bin:$HOME/.orbstack/bin:$PATH"; bash -s' <<REMOTE
+          set -euo pipefail
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_ACTOR" --password-stdin >/dev/null
+          docker pull "$IMAGE_REF"
+          docker tag "$IMAGE_REF" "localhost:5000/xlaunch/gateway:${SHORT_SHA}"
+          docker push "localhost:5000/xlaunch/gateway:${SHORT_SHA}"
+          REMOTE
+
+          SLVDEV_HOST=slvdev ./scripts/deploy-gridframes.sh --remote-swap "${SHORT_SHA}"

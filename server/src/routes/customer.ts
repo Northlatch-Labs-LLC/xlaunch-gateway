@@ -42,8 +42,15 @@ import {
   sendVerificationMail,
 } from '../services/mailer.js';
 import { createAdminRateLimiter } from '../middleware/rateLimit.js';
-import { balanceOf, ledgerFor, usdPerMillionTokens, billingEnabled } from '../services/billing.js';
+import { balanceOf, ledgerFor, usdPerMillionTokens, billingEnabled, suiUsdRate } from '../services/billing.js';
 import { paymentConfig, isBlockedWalletAddress } from '../services/payment-watcher.js';
+import {
+  createNowPaymentsInvoice,
+  listCustomerInvoices,
+  nowpaymentsConfig,
+  NowPaymentsError,
+  simulateSandboxOrder,
+} from '../services/nowpayments.js';
 import {
   createWalletChallenge,
   isValidWalletAddress,
@@ -77,6 +84,11 @@ const walletChallengeSchema = z.object({
 
 const keySchema = z.object({
   name: z.string().trim().min(1).max(100),
+});
+
+const checkoutSchema = z.object({
+  amountUsd: z.number().finite().positive().max(1_000_000),
+  payCurrency: z.string().trim().regex(/^[a-z0-9]{2,20}$/i).optional(),
 });
 
 /**
@@ -384,22 +396,93 @@ customerRouter.post('/logout', (req: Request, res: Response) => {
 customerRouter.get('/me', requireCustomer, (req: Request, res: Response) => {
   const customer = current(req);
   const config = paymentConfig();
+  const np = nowpaymentsConfig();
+  const currentSuiRate = suiUsdRate();
   res.json({
     email: customer.email,
     emailVerified: customer.emailVerified,
     balanceMicros: balanceOf(customer.id),
     billingEnabled: billingEnabled(),
     usdPerMillionTokens: usdPerMillionTokens(),
+    suiUsdRate: currentSuiRate,
     // The plan in force, or null for pay as you go. Null is a real answer, not
     // a missing one: an account that never subscribed holds no plan.
     plan: planFor(customer.id),
     // Where to send funds, so the portal never hardcodes an address.
+    // Omit treasury.sui while suiUsdRate <= 0 so customers cannot deposit SUI
+    // that would silently credit $0.00.
     treasury: {
-      sui: config.suiTreasury,
+      sui: currentSuiRate > 0 ? config.suiTreasury : null,
       evmChain: config.evmChain,
       evm: config.evmTreasury,
     },
+    nowpayments: {
+      enabled: np.enabled,
+      sandbox: np.sandbox,
+      apiConfigured: np.apiKeySet && np.ipnSecretSet,
+      minUsd: np.minUsd,
+      maxUsd: np.maxUsd,
+    },
   });
+});
+
+customerRouter.get('/invoices', requireCustomer, (req: Request, res: Response) => {
+  res.json(listCustomerInvoices(current(req).id, 20));
+});
+
+customerRouter.post('/checkout', requireCustomer, async (req: Request, res: Response) => {
+  const customer = current(req);
+  if (!customer.emailVerified) {
+    res.status(403).json({ error: { message: 'Verify your email before purchasing credits' } });
+    return;
+  }
+  const parsed = checkoutSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: { message: 'Enter a valid USD amount' } });
+    return;
+  }
+  const publicBase = process.env.PUBLIC_URL?.trim() || null;
+  const portalBase = portalOrigin() ?? (publicBase ? `${publicBase.replace(/\/+$/, '')}/portal` : null);
+  try {
+    const invoice = await createNowPaymentsInvoice({
+      customerId: customer.id,
+      customerEmail: customer.email,
+      amountUsd: parsed.data.amountUsd,
+      payCurrency: parsed.data.payCurrency,
+      portalBaseUrl: portalBase,
+      publicBaseUrl: publicBase,
+    });
+    res.status(201).json(invoice);
+  } catch (err) {
+    if (err instanceof NowPaymentsError) {
+      res.status(err.status).json({ error: { message: err.message } });
+      return;
+    }
+    throw err;
+  }
+});
+
+customerRouter.post('/checkout/:orderId/simulate', requireCustomer, (req: Request, res: Response) => {
+  const customer = current(req);
+  if (!customer.emailVerified) {
+    res.status(403).json({ error: { message: 'Verify your email before testing checkout' } });
+    return;
+  }
+  const orderId = String(req.params.orderId ?? '').trim();
+  if (!orderId || orderId.length > 128) {
+    res.status(400).json({ error: { message: 'Invalid order id' } });
+    return;
+  }
+  try {
+    const result = simulateSandboxOrder(customer.id, orderId);
+    res.json(result);
+  } catch (err) {
+    if (err instanceof NowPaymentsError) {
+      res.status(err.status).json({ error: { message: err.message } });
+      return;
+    }
+    throw err;
+  }
 });
 
 customerRouter.get('/wallets', requireCustomer, (req: Request, res: Response) => {

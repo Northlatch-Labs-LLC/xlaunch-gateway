@@ -14,6 +14,7 @@ import {
   Zap,
 } from 'lucide-react'
 import { apiFetch } from '@/lib/api'
+import { useUnifiedKeyMeta } from '@/lib/unified-key'
 import { copyText } from '@/lib/clipboard'
 import { toast } from '@/lib/toast'
 import { apiBaseUrl } from '@/components/api-usage'
@@ -92,11 +93,7 @@ export function CommandPalette() {
     queryFn: () => apiFetch('/api/fallback'),
     enabled: open,
   })
-  const { data: keyData } = useQuery<{ apiKey: string; publicUrl?: string | null }>({
-    queryKey: ['unified-key'],
-    queryFn: () => apiFetch('/api/settings/api-key'),
-    enabled: open,
-  })
+  const { apiKey: unlockedUnifiedKey, publicUrl } = useUnifiedKeyMeta(open)
 
   const commands = useMemo<Command[]>(() => {
     const go = (to: string) => () => navigate(to)
@@ -126,8 +123,12 @@ export function CommandPalette() {
         keywords: 'copy api key unified token',
         icon: Copy,
         run: () => {
-          if (!keyData?.apiKey) return
-          void copyAndToast(keyData.apiKey, t('setup.copiedKey'), t('common.copyFailed'))
+          if (unlockedUnifiedKey) {
+            void copyAndToast(unlockedUnifiedKey, t('setup.copiedKey'), t('common.copyFailed'))
+            return
+          }
+          toast.info(t('keys.unlockToCopyHint'))
+          navigate('/keys')
         },
       },
       {
@@ -137,7 +138,7 @@ export function CommandPalette() {
         keywords: 'copy base url endpoint',
         icon: Copy,
         run: () => {
-          void copyAndToast(apiBaseUrl(keyData?.publicUrl), t('setup.copiedUrl'), t('common.copyFailed'))
+          void copyAndToast(apiBaseUrl(publicUrl), t('setup.copiedUrl'), t('common.copyFailed'))
         },
       },
     ]
@@ -160,7 +161,7 @@ export function CommandPalette() {
       })
     }
     return [...pages, ...actions, ...models]
-  }, [entries, keyData, navigate, resolvedDark, setTheme, t])
+  }, [entries, navigate, publicUrl, resolvedDark, setTheme, t, unlockedUnifiedKey])
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()

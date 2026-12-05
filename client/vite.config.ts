@@ -24,7 +24,11 @@ export default defineConfig(({ mode }) => {
         // Force IPv4 — on Windows + Node 17+, `localhost` resolves to ::1 first,
         // which can collide with wslrelay / Docker Desktop listeners on the same port.
         '/api': `http://127.0.0.1:${serverPort}`,
+        '/customer-api': `http://127.0.0.1:${serverPort}`,
+        '/webhooks': `http://127.0.0.1:${serverPort}`,
         '/v1': `http://127.0.0.1:${serverPort}`,
+        '/v1beta': `http://127.0.0.1:${serverPort}`,
+        '/mcp': `http://127.0.0.1:${serverPort}`,
       },
     },
   }

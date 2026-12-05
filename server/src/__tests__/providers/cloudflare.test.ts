@@ -122,6 +122,15 @@ describe('CloudflareProvider', () => {
       expect(result).toMatchObject({ valid: false });
       expect((result as any).error).toContain('token status is "disabled"');
     });
+
+    it('rejects malformed account IDs such as email addresses before probing Cloudflare', async () => {
+      const fetchSpy = vi.spyOn(global, 'fetch');
+      fetchSpy.mockClear();
+      const result = await provider.validateKey('user@example.com:tok');
+      expect(result).toMatchObject({ valid: false });
+      expect((result as any).error).toContain('Account ID');
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
   });
 
   it('should convert null assistant content to empty string (CF rejects null)', async () => {

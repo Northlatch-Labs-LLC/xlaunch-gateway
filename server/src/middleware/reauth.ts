@@ -94,7 +94,19 @@ export function requireReauth(req: Request, res: Response, action: string): bool
     return false
   }
   const password = req.headers['x-reauth-password'] as string | undefined
-  if (!password || !verifyCredentials(email, password)) {
+  // An omitted password header triggers the step-up prompt without burning the
+  // operator's failure lockout budget — only wrong password guesses count toward
+  // lockout. Locked-out accounts still fail above before reaching this branch.
+  if (!password) {
+    res.status(403).json({
+      error: {
+        message: `Password verification required to ${action}`,
+        type: 'authentication_error',
+      },
+    })
+    return false
+  }
+  if (!verifyCredentials(email, password)) {
     recordFailure(email)
     const locked = isLockedOut(email)
     res.status(locked ? 429 : 403).json({

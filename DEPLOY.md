@@ -1,10 +1,8 @@
 # Deploying Xlaunch Gateway
 
-Handover document for whoever installs this on a server. Written for Ubuntu
-x86_64 on a cloud VM with Docker, which is the target it was built against.
+Handover and runbook for deploying Xlaunch Gateway both on **Northlatch's live production infrastructure (`slvdev` via Tailscale `100.80.196.5` + GridFrames PaaS `gridframes.app`)** and on standalone Ubuntu/Docker Compose hosts for self-hosted commercial licensees.
 
-The gateway is a single Node process plus a SQLite file. It serves three
-surfaces from one port:
+The gateway is a single Node process plus a SQLite file (`/app/server/data/xlaunch-gateway.db`). It serves three surfaces from one port:
 
 | Path | Who | Auth |
 |---|---|---|
@@ -100,7 +98,7 @@ polls both chains read-only every sixty seconds and credits accounts.
 | Asset | Chain | Interface |
 |---|---|---|
 | SUI | Sui mainnet | GraphQL — `https://graphql.mainnet.sui.io/graphql` |
-| USDC | Base or Ethereum | JSON-RPC `eth_getLogs` against your own RPC URL |
+| USDC | Base, Ethereum, or Both | JSON-RPC `eth_getLogs` against your RPC URL(s) |
 
 Sui's JSON-RPC was disabled on Foundation mainnet nodes in July 2026, so the
 GraphQL interface is the only supported one. The public endpoint is rate
@@ -148,9 +146,19 @@ operates this instance should know both:
   credited on both for one payment. `(chain, tx_hash)` makes crediting
   idempotent inside one gateway, not across two.
 
-One EVM chain is watched at a time. Accepting USDC on Base and on Ethereum
-together needs the watcher to poll both; until it does, a transfer on the
-chain that is not selected is not seen.
+Select **Base + Ethereum** in *Billing -> EVM chain* and provide an Ethereum Mainnet RPC URL alongside your Base RPC URL to watch USDC deposits on both networks simultaneously with independent block cursors.
+
+### Public customer gateway deployment (`gateway.xlaunch.work`)
+
+Set `DISABLE_ADMIN_SURFACE=true` in `.env` on public multi-tenant deployments so `/api/auth/*` and all `/api/*` operator dashboard routes return `404` in-process (layered behind your Traefik path/IP allowlist) while keeping `/customer-api/*`, `/webhooks/nowpayments`, `/v1*`, `/v1beta*`, `/mcp*`, Ollama wire endpoints, and `/api/ping` active.
+
+### Hosted checkout with NOWPayments.io (300+ coins + Sandbox test mode)
+
+The customer portal also supports hosted crypto invoices via NOWPayments.io:
+
+- Set `NOWPAYMENTS_API_KEY` and `NOWPAYMENTS_IPN_SECRET` in `.env` (and set `PUBLIC_URL` so the gateway advertises `https://<host>/webhooks/nowpayments` as the IPN callback).
+- IPN callbacks are verified with HMAC-SHA512 (`x-nowpayments-sig`) over alphabetically sorted JSON and credited atomically on `payment_status === 'finished'` via `UNIQUE(chain, tx_hash)`.
+- To exercise test payments in staging or local development, set `NOWPAYMENTS_SANDBOX=true` (or toggle **Sandbox test mode** under *Keys → Billing*). Sandbox mode routes API calls to `https://api-sandbox.nowpayments.io/v1` when a sandbox API key is set and unlocks the portal's one-click **Simulate Instant Test Payment** flow, which is strictly refused (`403`) in production mode.
 
 ---
 
@@ -218,25 +226,39 @@ Be explicit with whoever operates this:
 - The SUI/USD rate is manual. There is no price feed.
 - Payment settlement is as fast as the poll, so up to sixty seconds.
 
-## The database volume is the deployment's invariant
+## 10. Northlatch Production Deployment (`slvdev` / `gridframes.app` PaaS)
 
-The platform's deploy generator mounts a **fresh, per-deploy named volume** at
-`/app/server/data` (pattern `{deploy-uuid}-gateway-data`). A gateway that boots
-on one of those starts with an empty database: every account, key, and session
-is invisible, and signups during that window land in the empty file.
+Production (`https://gateway.xlaunch.work`) runs on **`slvdev`** (macOS x86_64 + OrbStack Docker, reached over Tailscale at **`100.80.196.5`**, user `gridframe`, SSH alias `slvdev`), behind `cloudflared` tunnel `0bbf2cf2-ba43-455d-bb5d-1fc9d7012813` and `xlaunch-proxy` (`traefik:v3.6` on `127.0.0.1:443`).
 
-Before any gateway redeploy, the data must ride along:
+| Component | Live Value |
+|---|---|
+| GridFrames PaaS host | `https://gridframes.app` (`slvdev`, Tailscale `100.80.196.5`) |
+| GridFrames Application | UUID `boeymudqqkbrpkuxixphjcwh` (`id=5`, service `gateway`, container `boeymudqqkbrpkuxixphjcwh-213941614160`) |
+| Local Image Registry | `localhost:5000/xlaunch/gateway:<tag>` |
+| Compose Directory (`slvdev`) | `~/gridframes-server/vm-docker/extract/applications/applications/boeymudqqkbrpkuxixphjcwh` |
+| Canonical Data Volume | `boeymudqqkbrpkuxixphjcwh-gateway-data` -> `/app/server/data/xlaunch-gateway.db` |
 
-1. The canonical volume `xlaunch-gateway-data` on the app server holds the
-   authoritative copy. Refresh it from the live container while it is healthy:
-   `docker cp <gw>:/app/server/data/. /tmp/gw-canonical-dir/` then
-   `cp -a /tmp/gw-canonical-dir/. /var/lib/docker/volumes/xlaunch-gateway-data/_data/`
-2. After the deploy brings the new container up, stop it, copy the canonical
-   data into the new container's volume
-   (`cp -a <canonical>/. <new-deploy-volume>/_data/`), and start it. On boot the
-   app applies any pending migrations to the restored database.
+> [!IMPORTANT]
+> In GridFrames Postgres (`xlaunch-db`), the legacy `servers` rows (`localhost`, `xapps`, `swarm`, `labs`, `heron`, `wren`) remain `is_reachable = false` on macOS Darwin because Coolify's Linux `/proc` and `/data/xlaunch` host-path cron checks do not match Darwin. Deploys update the local OrbStack compose stack directly and sync `applications.docker_registry_image_tag` in `xlaunch-db`.
 
-Verify after every gateway deploy: a known API key still answers `200` on
-`/v1/models`, and customer/key row counts match. The real fix — making the
-platform's generator mount a steady volume for stateful apps — is tracked as
-platform work.
+### Option A — Automated CI Pipeline (`.github/workflows/deploy-gridframes.yml`)
+
+Every green `CI` run on `main` builds and smoke-tests (`/livez`, `/api/ping`, `/api/auth/status -> 404`) the Docker image and pushes it to `ghcr.io/northlatch-labs-llc/xlaunch-gateway:<short-sha>`. When `TS_OAUTH_CLIENT_ID`, `TS_OAUTH_SECRET`, and `SLVDEV_SSH_PRIVATE_KEY` are configured on the `production` environment, the workflow connects over Tailscale, pushes into `localhost:5000`, and runs `./scripts/deploy-gridframes.sh --remote-swap <short-sha>`.
+
+### Option B — Direct Operator CLI over Tailscale (`scripts/deploy-gridframes.sh`)
+
+```bash
+# 1. Read-only live health, registry, DB row counts, and endpoint check
+./scripts/deploy-gridframes.sh --check
+
+# 2. Local audit+build -> stream source archive to slvdev -> build+push -> backup volume -> swap + verify
+./scripts/deploy-gridframes.sh --deploy
+
+# 3. Roll back immediately to an earlier tag if needed
+./scripts/deploy-gridframes.sh --rollback <previous-tag>
+```
+
+Before every swap, `scripts/deploy-gridframes.sh`:
+1. Archives `docker-compose.yaml`, `.env` (`0600`), and `boeymudqqkbrpkuxixphjcwh-gateway-data` into `~/gridframes-server/backups/gateway-<timestamp>-<prev_tag>/`.
+2. Ensures `PUBLIC_URL=https://gateway.xlaunch.work` and `DISABLE_ADMIN_SURFACE=${DISABLE_ADMIN_SURFACE:-false}` are set in `.env` (`false` keeps operator browser sign-in live at `https://gateway.xlaunch.work/admin` behind password + IP rate limit + 5-attempt lockout; pass `DISABLE_ADMIN_SURFACE=true` to lock down headless deployments).
+3. Marks `boeymudqqkbrpkuxixphjcwh-gateway-data` as `external: true` in `docker-compose.yaml`, recreates the container with `--pull never`, updates `xlaunch-db`, verifies `/livez` (`200`), `/portal` (`200`), `/api/auth/status` (`200` when enabled or `404` when `DISABLE_ADMIN_SURFACE=true`), and non-regressing SQLite row counts, and automatically rolls back if any gate fails.

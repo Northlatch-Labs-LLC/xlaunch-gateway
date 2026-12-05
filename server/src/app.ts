@@ -10,6 +10,7 @@ import { customerRouter } from './routes/customer.js';
 import { billingAdminRouter } from './routes/billing-admin.js';
 import { serviceCreditsRouter } from './routes/service-credits.js';
 import { serviceChargesRouter } from './routes/service-charges.js';
+import { nowpaymentsWebhookRouter } from './routes/nowpayments-webhook.js';
 import { conversationsRouter } from './routes/conversations.js';
 import { logsRouter } from './routes/logs.js';
 import { modelsRouter } from './routes/models.js';
@@ -212,17 +213,28 @@ export function createApp(config?: Config) {
   );
   app.use(ollamaRouter);
 
+  // Admin API — all routes share an IP-based rate limiter BEFORE /api/auth
+  // to throttle brute-force / flood attempts on login, bootstrap, and export.
+  const adminRateLimiter = createAdminRateLimiter();
+  app.use('/api', adminRateLimiter);
+
+  // Health check — no auth required (stays live even when admin routes are gated).
+  app.get('/api/ping', (_req, res) => {
+    res.json({ status: 'ok', timestamp: new Date().toISOString() });
+  });
+
+  // Public deployment hardening: opt-in DISABLE_ADMIN_SURFACE closes `/api/auth/*`
+  // and all `/api/*` operator routers while preserving `/api/ping` and Ollama paths.
+  if (cfg.disableAdminSurface) {
+    app.use('/api', (_req, res) => {
+      res.status(404).json({ error: { message: 'Not found', type: 'not_found_error' } });
+    });
+  }
+
   // Dashboard auth (#35): /api/auth/{status,setup,login} bootstrap without a
   // session; everything else under /api/* requires a logged-in dashboard user.
   // The /v1 proxy keeps its own unified-API-key auth and is NOT gated here.
   app.use('/api/auth', authRouter);
-
-  // Admin API — all routes share an IP-based rate limiter to throttle
-  // brute-force attempts (auth, key export, etc). The limiter is mounted
-  // broadly on /api; requireAuth gates each sub-path individually so that
-  // unauthenticated endpoints under /api (like /api/ping) are not blocked.
-  const adminRateLimiter = createAdminRateLimiter();
-  app.use('/api', adminRateLimiter);
 
   // Customer surface (#billing): a second identity space for the people who buy
   // inference. It shares the admin limiter's shape but never its session, so a
@@ -238,6 +250,11 @@ export function createApp(config?: Config) {
   app.use('/service-api', createAdminRateLimiter());
   app.use('/service-api', serviceCreditsRouter);
   app.use('/service-api', serviceChargesRouter);
+
+  // NOWPayments.io IPN webhook receiver. Authenticated via HMAC-SHA512
+  // (`x-nowpayments-sig`) against NOWPAYMENTS_IPN_SECRET and rate-limited.
+  app.use('/webhooks/nowpayments', createAdminRateLimiter());
+  app.use('/webhooks/nowpayments', nowpaymentsWebhookRouter);
 
   // Key export re-verifies the dashboard password, which makes it the one admin
   // endpoint a guesser can attack. The broad limiter above is sized for normal
@@ -272,11 +289,6 @@ export function createApp(config?: Config) {
   app.use('/api/backups', requireAuth, backupsRouter);
   app.use('/api/cache', requireAuth, cacheRouter);
   app.use('/api/compression', requireAuth, compressionRouter);
-
-  // Health check — no auth required.
-  app.get('/api/ping', (_req, res) => {
-    res.json({ status: 'ok', timestamp: new Date().toISOString() });
-  });
 
   // Static, unauthenticated API reference: GET /v1/docs (viewer) and
   // GET /v1/openapi.json (spec). Mounted before the rate limiter so the docs
@@ -368,7 +380,8 @@ export function createApp(config?: Config) {
       }
       // Same no-cache policy as the statically-served index.html: SPA deep
       // links must revalidate so a redeploy propagates new asset URLs.
-      res.sendFile(path.join(clientDist, 'index.html'), {
+      res.sendFile('index.html', {
+        root: clientDist,
         headers: { 'Cache-Control': 'no-cache' },
       });
     });

@@ -22,6 +22,9 @@ import { postLedger, suiUsdRate, USD } from './billing.js';
 /** Chains this watcher understands. */
 export type PaymentChain = 'sui' | 'ethereum' | 'base';
 
+/** Operator-selectable EVM watch mode: one chain or both simultaneously. */
+export type EvmWatchSelection = 'ethereum' | 'base' | 'both';
+
 /** Settings keys holding the operator's receiving addresses and endpoints. */
 const KEYS = {
   suiTreasury: 'payments_sui_treasury_address',
@@ -32,6 +35,9 @@ const KEYS = {
   evmRpc: 'payments_evm_rpc_url',
   evmUsdc: 'payments_evm_usdc_contract',
   evmCursor: 'payments_evm_cursor_block',
+  ethereumRpc: 'payments_ethereum_rpc_url',
+  ethereumUsdc: 'payments_ethereum_usdc_contract',
+  ethereumCursor: 'payments_ethereum_cursor_block',
   enabled: 'payments_watcher_enabled',
 } as const;
 
@@ -108,10 +114,12 @@ export interface PaymentConfig {
   enabled: boolean;
   suiTreasury: string | null;
   suiRpc: string;
-  evmChain: 'ethereum' | 'base';
+  evmChain: EvmWatchSelection;
   evmTreasury: string | null;
   evmRpc: string | null;
   evmUsdc: string;
+  ethereumRpc: string | null;
+  ethereumUsdc: string;
 }
 
 /**
@@ -120,7 +128,8 @@ export interface PaymentConfig {
  * @returns the resolved configuration.
  */
 export function paymentConfig(): PaymentConfig {
-  const evmChain = getSetting(KEYS.evmChain) === 'ethereum' ? 'ethereum' : 'base';
+  const rawChain = getSetting(KEYS.evmChain);
+  const evmChain: EvmWatchSelection = rawChain === 'ethereum' || rawChain === 'both' ? rawChain : 'base';
   return {
     enabled: getSetting(KEYS.enabled) === 'true',
     suiTreasury: getSetting(KEYS.suiTreasury) ?? null,
@@ -128,7 +137,9 @@ export function paymentConfig(): PaymentConfig {
     evmChain,
     evmTreasury: getSetting(KEYS.evmTreasury) ?? null,
     evmRpc: getSetting(KEYS.evmRpc) ?? null,
-    evmUsdc: getSetting(KEYS.evmUsdc) ?? USDC_CONTRACTS[evmChain],
+    evmUsdc: getSetting(KEYS.evmUsdc) ?? USDC_CONTRACTS[evmChain === 'ethereum' ? 'ethereum' : 'base'],
+    ethereumRpc: getSetting(KEYS.ethereumRpc) ?? null,
+    ethereumUsdc: getSetting(KEYS.ethereumUsdc) ?? USDC_CONTRACTS.ethereum,
   };
 }
 
@@ -141,10 +152,12 @@ export function setPaymentConfig(patch: Partial<{
   enabled: boolean;
   suiTreasury: string;
   suiRpc: string;
-  evmChain: 'ethereum' | 'base';
+  evmChain: EvmWatchSelection;
   evmTreasury: string;
   evmRpc: string;
   evmUsdc: string;
+  ethereumRpc: string;
+  ethereumUsdc: string;
 }>): void {
   if (patch.enabled !== undefined) setSetting(KEYS.enabled, patch.enabled ? 'true' : 'false');
   if (patch.suiTreasury !== undefined) setSetting(KEYS.suiTreasury, patch.suiTreasury.trim());
@@ -153,6 +166,8 @@ export function setPaymentConfig(patch: Partial<{
   if (patch.evmTreasury !== undefined) setSetting(KEYS.evmTreasury, patch.evmTreasury.trim().toLowerCase());
   if (patch.evmRpc !== undefined) setSetting(KEYS.evmRpc, patch.evmRpc.trim());
   if (patch.evmUsdc !== undefined) setSetting(KEYS.evmUsdc, patch.evmUsdc.trim().toLowerCase());
+  if (patch.ethereumRpc !== undefined) setSetting(KEYS.ethereumRpc, patch.ethereumRpc.trim());
+  if (patch.ethereumUsdc !== undefined) setSetting(KEYS.ethereumUsdc, patch.ethereumUsdc.trim().toLowerCase());
 }
 
 // ── Wallet blocklist ──────────────────────────────────────────────────────
@@ -365,11 +380,7 @@ async function graphql(url: string, query: string, variables: Record<string, unk
  */
 async function pollSui(config: PaymentConfig): Promise<number> {
   if (!config.suiTreasury) return 0;
-  const after = getSetting(KEYS.suiCursor) ?? null;
-  const result = await graphql(config.suiRpc, SUI_TRANSFERS_QUERY, {
-    address: config.suiTreasury,
-    after,
-  }) as {
+  type SuiResult = {
     transactions?: {
       pageInfo?: { endCursor?: string | null };
       nodes?: {
@@ -384,6 +395,26 @@ async function pollSui(config: PaymentConfig): Promise<number> {
       }[];
     };
   };
+  const after = getSetting(KEYS.suiCursor) || null;
+  let result: SuiResult;
+  try {
+    result = await graphql(config.suiRpc, SUI_TRANSFERS_QUERY, {
+      address: config.suiTreasury,
+      after,
+    }) as SuiResult;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (after !== null && /invalid cursor|restart pagination without a cursor/i.test(message)) {
+      console.warn('[payments] Sui cursor expired upstream; restarting pagination without cursor');
+      setSetting(KEYS.suiCursor, '');
+      result = await graphql(config.suiRpc, SUI_TRANSFERS_QUERY, {
+        address: config.suiTreasury,
+        after: null,
+      }) as SuiResult;
+    } else {
+      throw error;
+    }
+  }
 
   const treasury = normalizeSuiAddress(config.suiTreasury);
   let recorded = 0;
@@ -451,29 +482,84 @@ function word(data: string, index: number): bigint {
 }
 
 /**
- * Poll an EVM chain for USDC transfers into the treasury address, using the
- * ERC-20 Transfer log topic filtered by recipient.
- * @param config - the resolved payment configuration.
- * @returns how many new transfers were recorded.
+ * Built-in public RPC fallback pools for default public endpoints only.
+ * Custom operator URLs (and test endpoints) never fall back silently to third-party nodes.
  */
-async function pollEvm(config: PaymentConfig): Promise<number> {
-  if (!config.evmTreasury || !config.evmRpc) return 0;
-  const headHex = await rpc(config.evmRpc, 'eth_blockNumber', []) as string;
+const PUBLIC_EVM_RPC_FALLBACKS: Record<'ethereum' | 'base', { defaultUrls: string[]; pool: string[] }> = {
+  base: {
+    defaultUrls: ['https://mainnet.base.org', 'https://base-rpc.publicnode.com'],
+    pool: ['https://base-rpc.publicnode.com', 'https://1rpc.io/base', 'https://mainnet.base.org'],
+  },
+  ethereum: {
+    defaultUrls: ['https://ethereum-rpc.publicnode.com'],
+    pool: ['https://ethereum-rpc.publicnode.com', 'https://1rpc.io/eth'],
+  },
+};
+
+function candidateEvmRpcUrls(chain: 'ethereum' | 'base', configuredUrl: string): string[] {
+  const normalized = configuredUrl.trim().replace(/\/+$/, '');
+  const entry = PUBLIC_EVM_RPC_FALLBACKS[chain];
+  if (!entry.defaultUrls.includes(normalized)) return [configuredUrl];
+  return [...entry.pool];
+}
+
+async function pollEvmRpcEndpoint(params: {
+  chain: 'ethereum' | 'base';
+  treasury: string;
+  rpcUrl: string;
+  usdcContract: string;
+  cursorKey: string;
+  isPublicDefault: boolean;
+}): Promise<number> {
+  const headHex = await rpc(params.rpcUrl, 'eth_blockNumber', []) as string;
   const head = BigInt(headHex);
-  const stored = getSetting(KEYS.evmCursor);
+  const stored = getSetting(params.cursorKey);
   // A first run starts near the head rather than at genesis: history before
   // the operator configured payments belongs to nobody here.
-  const from = stored ? BigInt(stored) + 1n : (head > MAX_EVM_BLOCK_SPAN ? head - MAX_EVM_BLOCK_SPAN : 0n);
+  let from = stored ? BigInt(stored) + 1n : (head > MAX_EVM_BLOCK_SPAN ? head - MAX_EVM_BLOCK_SPAN : 0n);
   if (from > head) return 0;
-  const to = from + MAX_EVM_BLOCK_SPAN < head ? from + MAX_EVM_BLOCK_SPAN : head;
-
-  const paddedTreasury = `0x${config.evmTreasury.replace(/^0x/, '').padStart(64, '0')}`;
-  const logs = await rpc(config.evmRpc, 'eth_getLogs', [{
-    fromBlock: `0x${from.toString(16)}`,
-    toBlock: `0x${to.toString(16)}`,
-    address: config.evmUsdc,
-    topics: [TRANSFER_TOPIC, null, paddedTreasury],
-  }]) as { transactionHash: string; topics: string[]; data: string }[];
+  const paddedTreasury = `0x${params.treasury.replace(/^0x/, '').padStart(64, '0')}`;
+  let to = from + MAX_EVM_BLOCK_SPAN < head ? from + MAX_EVM_BLOCK_SPAN : head;
+  let logs: { transactionHash: string; topics: string[]; data: string }[];
+  try {
+    logs = await rpc(params.rpcUrl, 'eth_getLogs', [{
+      fromBlock: `0x${from.toString(16)}`,
+      toBlock: `0x${to.toString(16)}`,
+      address: params.usdcContract,
+      topics: [TRANSFER_TOPIC, null, paddedTreasury],
+    }]) as { transactionHash: string; topics: string[]; data: string }[];
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (params.isPublicDefault && head - from > 50_000n && /403|archive|history|pruned|limited to/i.test(message)) {
+      console.warn('[payments] EVM cursor behind public non-archive retention window; advancing near head');
+      from = head > MAX_EVM_BLOCK_SPAN ? head - MAX_EVM_BLOCK_SPAN : 0n;
+      to = head;
+      logs = await rpc(params.rpcUrl, 'eth_getLogs', [{
+        fromBlock: `0x${from.toString(16)}`,
+        toBlock: `0x${to.toString(16)}`,
+        address: params.usdcContract,
+        topics: [TRANSFER_TOPIC, null, paddedTreasury],
+      }]) as { transactionHash: string; topics: string[]; data: string }[];
+    } else if (/50 blocks/i.test(message) && to - from > 45n) {
+      to = from + 45n;
+      logs = await rpc(params.rpcUrl, 'eth_getLogs', [{
+        fromBlock: `0x${from.toString(16)}`,
+        toBlock: `0x${to.toString(16)}`,
+        address: params.usdcContract,
+        topics: [TRANSFER_TOPIC, null, paddedTreasury],
+      }]) as { transactionHash: string; topics: string[]; data: string }[];
+    } else if (to - from > 250n && /429|range|limit/i.test(message)) {
+      to = from + 250n;
+      logs = await rpc(params.rpcUrl, 'eth_getLogs', [{
+        fromBlock: `0x${from.toString(16)}`,
+        toBlock: `0x${to.toString(16)}`,
+        address: params.usdcContract,
+        topics: [TRANSFER_TOPIC, null, paddedTreasury],
+      }]) as { transactionHash: string; topics: string[]; data: string }[];
+    } else {
+      throw error;
+    }
+  }
 
   let recorded = 0;
   for (const log of logs) {
@@ -481,7 +567,7 @@ async function pollEvm(config: PaymentConfig): Promise<number> {
     if (!senderTopic) continue;
     const sender = `0x${senderTopic.slice(-40)}`;
     const added = recordTransfer({
-      chain: config.evmChain,
+      chain: params.chain,
       txHash: log.transactionHash,
       fromAddress: sender,
       asset: 'USDC',
@@ -490,33 +576,110 @@ async function pollEvm(config: PaymentConfig): Promise<number> {
     });
     if (added) recorded += 1;
   }
-  setSetting(KEYS.evmCursor, to.toString());
+  setSetting(params.cursorKey, to.toString());
   void USDC_DECIMALS;
   return recorded;
 }
 
 /**
- * Run one polling pass over both chains. Each chain is isolated: an RPC that
- * is down or rate-limited must not stop the other from settling payments.
+ * Poll one EVM chain for USDC transfers into the treasury address, using the
+ * ERC-20 Transfer log topic filtered by recipient and an independent block cursor.
+ * When using a default public endpoint, transient 429/403/5xx responses fail over
+ * cleanly across the public fallback RPC pool.
+ */
+async function pollSingleEvmChain(params: {
+  chain: 'ethereum' | 'base';
+  treasury: string;
+  rpcUrl: string;
+  usdcContract: string;
+  cursorKey: string;
+}): Promise<number> {
+  const candidates = candidateEvmRpcUrls(params.chain, params.rpcUrl);
+  const isPublicDefault = candidates.length > 1;
+  let lastError: unknown;
+  for (let i = 0; i < candidates.length; i += 1) {
+    const url = candidates[i]!;
+    try {
+      return await pollEvmRpcEndpoint({ ...params, rpcUrl: url, isPublicDefault });
+    } catch (error) {
+      lastError = error;
+      const msg = error instanceof Error ? error.message : String(error);
+      if (i + 1 < candidates.length && /429|403|5\d\d|request limit|limited to|timeout|fetch failed|abort/i.test(msg)) {
+        continue;
+      }
+      throw error;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error(String(lastError));
+}
+
+/**
+ * Poll configured EVM chain(s) for USDC transfers into the treasury address.
+ * Supports watching Base, Ethereum, or both simultaneously with independent
+ * cursors and isolated error handling.
+ */
+async function pollEvm(config: PaymentConfig): Promise<{ base: number; ethereum: number }> {
+  if (!config.evmTreasury) return { base: 0, ethereum: 0 };
+  let base = 0;
+  let ethereum = 0;
+
+  if ((config.evmChain === 'base' || config.evmChain === 'both') && config.evmRpc) {
+    try {
+      base = await pollSingleEvmChain({
+        chain: 'base',
+        treasury: config.evmTreasury,
+        rpcUrl: config.evmRpc,
+        usdcContract: config.evmUsdc,
+        cursorKey: KEYS.evmCursor,
+      });
+    } catch (error) {
+      console.error('[payments] Base EVM poll failed:', error instanceof Error ? error.message : error);
+    }
+  }
+
+  if (config.evmChain === 'ethereum' || config.evmChain === 'both') {
+    const rpcUrl = config.evmChain === 'both'
+      ? config.ethereumRpc
+      : (config.ethereumRpc || config.evmRpc);
+    const usdcContract = config.evmChain === 'both' ? config.ethereumUsdc : config.evmUsdc;
+    const cursorKey = config.evmChain === 'both' ? KEYS.ethereumCursor : KEYS.evmCursor;
+    if (rpcUrl) {
+      try {
+        ethereum = await pollSingleEvmChain({
+          chain: 'ethereum',
+          treasury: config.evmTreasury,
+          rpcUrl,
+          usdcContract,
+          cursorKey,
+        });
+      } catch (error) {
+        console.error('[payments] Ethereum EVM poll failed:', error instanceof Error ? error.message : error);
+      }
+    }
+  }
+
+  return { base, ethereum };
+}
+
+/**
+ * Run one polling pass over all configured chains. Each chain is isolated:
+ * an RPC that is down or rate-limited must not stop another from settling.
  * @returns how many new transfers were recorded, per chain.
  */
-export async function pollPayments(): Promise<{ sui: number; evm: number }> {
+export async function pollPayments(): Promise<{ sui: number; evm: number; base: number; ethereum: number }> {
   const config = paymentConfig();
-  if (!config.enabled) return { sui: 0, evm: 0 };
+  if (!config.enabled) return { sui: 0, evm: 0, base: 0, ethereum: 0 };
   let sui = 0;
-  let evm = 0;
+  let evmCounts = { base: 0, ethereum: 0 };
   try {
     sui = await pollSui(config);
   } catch (error) {
     console.error('[payments] Sui poll failed:', error instanceof Error ? error.message : error);
   }
-  try {
-    evm = await pollEvm(config);
-  } catch (error) {
-    console.error('[payments] EVM poll failed:', error instanceof Error ? error.message : error);
-  }
+  evmCounts = await pollEvm(config);
+  const evm = evmCounts.base + evmCounts.ethereum;
   if (sui + evm > 0) console.log(`[payments] credited ${String(sui + evm)} new transfer(s)`);
-  return { sui, evm };
+  return { sui, evm, base: evmCounts.base, ethereum: evmCounts.ethereum };
 }
 
 /**

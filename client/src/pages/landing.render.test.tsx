@@ -1,11 +1,8 @@
 // @vitest-environment jsdom
 //
-// The route-map pins in landing-routes.test.ts prove App.tsx wires `/` to the
-// landing page. They cannot prove what a visitor then *sees* — a broken i18n
-// key or a dropped section would pass them. So this file mounts the real
-// LandingPage with the real dictionaries and walks the rendered DOM the way
-// the route check does: header, hero, wire-format chips, feature grid,
-// three-step guide, pricing card, footer.
+// Mounts the redesigned LandingPage with real i18n dictionaries and verifies
+// every conversion section, interactive simulator, SDK switcher, feature grid,
+// onboarding steps, dual pricing + estimator, FAQ accordion, CTAs, and footer.
 import { beforeAll, describe, expect, it } from 'vitest'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -36,7 +33,7 @@ async function renderLanding(): Promise<void> {
 }
 
 describe('landing page at /', () => {
-  it('renders every marketing section in the DOM', async () => {
+  it('renders every marketing section, simulator, SDK switcher, pricing, and FAQ in the DOM', async () => {
     await renderLanding()
     const text = document.body.textContent ?? ''
 
@@ -46,40 +43,50 @@ describe('landing page at /', () => {
     expect(document.querySelectorAll('footer')).toHaveLength(1)
     expect(document.querySelectorAll('h1')).toHaveLength(1)
 
-    // Hero.
+    // Hero & routing simulator.
     expect(document.querySelector('h1')?.textContent).toBe(
       'One endpoint for 44+ AI providers. Your keys, your rules.',
     )
+    expect(text).toContain('Live Routing Simulator')
+    expect(text).toContain('Trigger 429 Spike')
 
     // Wire-format chips.
     for (const chip of ['OpenAI', 'Anthropic Messages', 'OpenAI Responses', 'Google Gemini', 'Ollama', 'MCP']) {
       expect(text).toContain(chip)
     }
 
+    // SDK switcher.
+    expect(text).toContain('Claude Code')
+    expect(text).toContain('ANTHROPIC_BASE_URL')
+
     // Feature grid: eight cards, headings from the i18n files.
     const featureTitles = [
-      'Five wire formats, one endpoint',
+      'Five formats, one endpoint',
       'Automatic failover and cooldowns',
-      'Per-key quota tracking',
-      'Response cache',
-      'Prompt compression',
-      'Analytics and logs',
+      'Per-key quota & spend caps',
+      'Zero-latency response cache',
+      'Lossless prompt compression',
+      'Real-time cost & latency telemetry',
       'Self-hosted: SQLite, one process',
-      'Commercially licensed',
+      'Commercially licensed & sovereign',
     ]
     for (const title of featureTitles) expect(text).toContain(title)
 
-    // How it works: three steps with real commands.
-    for (const step of ['Deploy the gateway', 'Add your provider keys', 'Point your clients at one endpoint']) {
-      expect(text).toContain(step)
-    }
+    // How it works: real deployment commands remain visible.
+    expect(text).toContain('Deploy the gateway')
     expect(text).toContain('docker compose up -d --build')
     expect(text).toContain('npm start --workspace server')
     expect(text).toContain('POST /v1/chat/completions')
 
-    // Pricing: licence-required card, no invented tiers.
-    expect(text).toContain('Honest licensing: the gateway is a licensed product')
+    // Pricing: NOWPayments pay-as-you-go + commercial licence + spend estimator.
+    expect(text).toContain('Pay-As-You-Go Gateway Credits')
+    expect(text).toContain('NOWPayments.io')
     expect(text).toContain('Licence required')
+    expect(text).toContain('Interactive Monthly Spend Estimator')
+    expect(text).toContain('$100/mo')
+
+    // Interactive FAQ.
+    expect(text).toContain('How do NOWPayments crypto top-ups and Sandbox tests work?')
 
     // Footer: repo, license, API docs.
     expect(text).toContain('© 2026 Northlatch Labs LLC')
@@ -87,21 +94,53 @@ describe('landing page at /', () => {
     expect(text).toContain('API reference')
   })
 
-  it('links out to GitHub and into the portal signup', async () => {
+  it('toggles interactive routing simulator, SDK tabs, and spend estimator', async () => {
+    await renderLanding()
+
+    const simBtn = Array.from(document.querySelectorAll('button')).find(
+      b => b.textContent?.includes('Trigger 429 Spike'),
+    )
+    expect(simBtn).toBeDefined()
+    await act(async () => {
+      simBtn!.click()
+    })
+    expect(document.body.textContent).toContain('429 intercepted on primary')
+
+    const cursorTab = Array.from(document.querySelectorAll<HTMLButtonElement>('button[role="tab"]')).find(
+      b => b.textContent === 'Cursor',
+    )
+    expect(cursorTab).toBeDefined()
+    await act(async () => {
+      cursorTab!.click()
+    })
+    expect(document.body.textContent).toContain('Override OpenAI Base URL')
+
+    const vol250 = Array.from(document.querySelectorAll('button')).find(
+      b => b.textContent === '250M',
+    )
+    expect(vol250).toBeDefined()
+    await act(async () => {
+      vol250!.click()
+    })
+    expect(document.body.textContent).toContain('$500/mo')
+  })
+
+  it('links out to GitHub, API docs, and portal signup/signin', async () => {
     await renderLanding()
     const github = Array.from(document.querySelectorAll('a')).find(
       a => a.href === GITHUB_URL,
     )
     expect(github).toBeDefined()
     const portalLinks = Array.from(document.querySelectorAll('a[href="/portal"]'))
-    expect(portalLinks.length).toBeGreaterThanOrEqual(2) // header + pricing CTA
+    expect(portalLinks.length).toBeGreaterThanOrEqual(2)
+    const signupLinks = Array.from(document.querySelectorAll('a[href="/portal/signup"]'))
+    expect(signupLinks.length).toBeGreaterThanOrEqual(3)
     const apiDocs = Array.from(document.querySelectorAll('a')).find(a => a.getAttribute('href') === '/v1/docs')
     expect(apiDocs).toBeDefined()
   })
 
   it('claims the marketing document title', async () => {
     await renderLanding()
-    expect(document.title).toBe('Xlaunch Gateway · One endpoint for every AI provider')
+    expect(document.title).toBe('Xlaunch Gateway · One API Key for 44+ AI Providers & Zero Downtime')
   })
 })
-

@@ -160,6 +160,12 @@ export class CloudflareProvider extends BaseProvider {
     // Transport errors propagate — health.ts marks status='error' without
     // counting toward auto-disable. Only confirmed bad/inactive tokens disable.
     const { accountId, token } = this.parseKey(apiKey);
+    if (!accountId || /[@/\s]/.test(accountId)) {
+      return {
+        valid: false,
+        error: 'Cloudflare Account ID must be a valid Account ID, not an email address or URL',
+      };
+    }
 
     // Account-scoped Workers AI tokens 403 on /user/tokens/verify; they can only
     // self-verify via /accounts/{id}/tokens/verify. User-scoped tokens are the

@@ -1,11 +1,13 @@
 import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, Check, Copy, X } from 'lucide-react'
 import { apiFetch } from '@/lib/api'
 import { copyText } from '@/lib/clipboard'
 import { toast } from '@/lib/toast'
 import { apiBaseUrl } from '@/components/api-usage'
+import { ReauthDialog } from '@/components/keys/reauth-dialog'
+import { unlockUnifiedKey, useUnifiedKeyMeta } from '@/lib/unified-key'
 import { Button } from '@/components/ui/button'
 import { useI18n } from '@/i18n'
 
@@ -26,8 +28,10 @@ function writeFlag(key: string) {
 // when dismissed.
 export function GettingStarted() {
   const { t } = useI18n()
+  const queryClient = useQueryClient()
   const [dismissed, setDismissed] = useState(() => readFlag(DISMISS_KEY))
   const [connected, setConnected] = useState(() => readFlag(CONNECT_KEY))
+  const [reauthOpen, setReauthOpen] = useState(false)
 
   const { data: keys } = useQuery<unknown[]>({
     queryKey: ['keys'],
@@ -38,10 +42,7 @@ export function GettingStarted() {
     queryFn: () => apiFetch('/api/analytics/summary?range=30d'),
     staleTime: 30_000,
   })
-  const { data: keyData } = useQuery<{ apiKey: string; publicUrl?: string | null }>({
-    queryKey: ['unified-key'],
-    queryFn: () => apiFetch('/api/settings/api-key'),
-  })
+  const { apiKey: unlockedUnifiedKey, publicUrl } = useUnifiedKeyMeta()
 
   // Wait for real data before deciding: rendering on undefined would flash the
   // checklist at every established install for a moment on each visit.
@@ -124,8 +125,13 @@ export function GettingStarted() {
               <Button
                 variant="outline"
                 size="sm"
-                disabled={!keyData?.apiKey}
-                onClick={() => keyData?.apiKey && copyValue(keyData.apiKey, t('setup.copiedKey'))}
+                onClick={() => {
+                  if (unlockedUnifiedKey) {
+                    copyValue(unlockedUnifiedKey, t('setup.copiedKey'))
+                  } else {
+                    setReauthOpen(true)
+                  }
+                }}
               >
                 <Copy data-icon="inline-start" className="size-3.5" />
                 {t('setup.copyKey')}
@@ -133,7 +139,7 @@ export function GettingStarted() {
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => copyValue(apiBaseUrl(keyData?.publicUrl), t('setup.copiedUrl'))}
+                onClick={() => copyValue(apiBaseUrl(publicUrl), t('setup.copiedUrl'))}
               >
                 <Copy data-icon="inline-start" className="size-3.5" />
                 {t('setup.copyUrl')}
@@ -142,6 +148,18 @@ export function GettingStarted() {
           }
         />
       </ol>
+      {reauthOpen && (
+        <ReauthDialog
+          title={t('keys.unifiedKey')}
+          confirmLabel={t('setup.copyKey')}
+          action={async password => {
+            const unlocked = await unlockUnifiedKey(queryClient, password)
+            copyValue(unlocked.apiKey, t('setup.copiedKey'))
+          }}
+          onSuccess={() => setReauthOpen(false)}
+          onOpenChange={setReauthOpen}
+        />
+      )}
     </section>
   )
 }
