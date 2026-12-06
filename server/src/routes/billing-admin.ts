@@ -16,8 +16,10 @@ import {
   postLedger,
   recomputeBalance,
   setBillingEnabled,
+  setStarterCreditUsd,
   setSuiUsdRate,
   setUsdPerMillionTokens,
+  starterCreditUsd,
   suiUsdRate,
   usdPerMillionTokens,
   USD,
@@ -30,6 +32,7 @@ export const billingAdminRouter = Router();
 const settingsSchema = z.object({
   billingEnabled: z.boolean().optional(),
   usdPerMillionTokens: z.number().nonnegative().max(10_000).optional(),
+  starterCreditUsd: z.number().nonnegative().max(1_000).optional(),
   suiUsdRate: z.number().nonnegative().max(1_000_000).optional(),
   paymentsEnabled: z.boolean().optional(),
   suiTreasury: z.string().trim().max(120).optional(),
@@ -64,6 +67,7 @@ function currentSettings() {
   return {
     billingEnabled: billingEnabled(),
     usdPerMillionTokens: usdPerMillionTokens(),
+    starterCreditUsd: starterCreditUsd(),
     suiUsdRate: suiUsdRate(),
     paymentsEnabled: payments.enabled,
     suiTreasury: payments.suiTreasury,
@@ -96,6 +100,7 @@ billingAdminRouter.put('/settings', (req: Request, res: Response) => {
   const patch = parsed.data;
   if (patch.billingEnabled !== undefined) setBillingEnabled(patch.billingEnabled);
   if (patch.usdPerMillionTokens !== undefined) setUsdPerMillionTokens(patch.usdPerMillionTokens);
+  if (patch.starterCreditUsd !== undefined) setStarterCreditUsd(patch.starterCreditUsd);
   if (patch.suiUsdRate !== undefined) setSuiUsdRate(patch.suiUsdRate);
   setPaymentConfig({
     ...patch.paymentsEnabled === undefined ? {} : { enabled: patch.paymentsEnabled },

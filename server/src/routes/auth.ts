@@ -90,12 +90,15 @@ function bearer(req: Request): string | undefined {
 // peer address, NOT req.ip or X-Forwarded-For: those are attacker-controlled
 // behind a proxy (and trust proxy is off by default anyway), so trusting them
 // here would let a remote caller pretend to be local and skip the setup code.
+function isLoopbackIp(addr: string): boolean {
+  let clean = addr;
+  if (clean.startsWith('::ffff:')) clean = clean.slice(7);
+  if (clean === '::1') return true;
+  return /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(clean);
+}
+
 function isLoopbackRemote(req: Request): boolean {
-  let addr = req.socket.remoteAddress ?? '';
-  // Node reports IPv4 loopback over a dual-stack socket as "::ffff:127.0.0.1".
-  if (addr.startsWith('::ffff:')) addr = addr.slice(7);
-  if (addr === '::1') return true;
-  return /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(addr);
+  return isLoopbackIp(req.socket.remoteAddress ?? '');
 }
 
 // Has the dashboard been set up yet, and is this caller authenticated?
@@ -262,7 +265,19 @@ authRouter.post('/change-password', (req: Request, res: Response) => {
 // Forgot password: mint a reset code and log it
 const RESET_CODE_MIN_INTERVAL_MS = 10_000;
 let lastResetCodeAt = 0;
-authRouter.post('/forgot-password', (_req: Request, res: Response) => {
+authRouter.post('/forgot-password', (req: Request, res: Response) => {
+  // Password reset prints the one-time code to stdout, so keep it restricted to
+  // loopback operators unless ALLOW_REMOTE_ADMIN_RESET=true is explicitly set.
+  if (process.env.ALLOW_REMOTE_ADMIN_RESET !== 'true'
+    && (!isLoopbackRemote(req) || (req.ip !== undefined && !isLoopbackIp(req.ip)))) {
+    res.status(403).json({
+      error: {
+        message: 'Password reset must be requested from the host running Xlaunch Gateway',
+        type: 'forbidden_error',
+      },
+    });
+    return;
+  }
   // Always respond 200 regardless of account existence to avoid user enumeration.
   if (userCount() === 0) {
     res.json({ success: true });
