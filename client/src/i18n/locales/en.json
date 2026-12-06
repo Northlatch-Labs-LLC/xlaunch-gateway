@@ -1023,11 +1023,11 @@
   },
   "portal": {
     "title": "Your Gateway Workspace",
-    "headerTagline": "One unified API key for 44+ AI providers. Instant NOWPayments crypto top-ups, live spend metering, and zero monthly seat tax.",
+    "headerTagline": "One unified API key for 99+ AI models across 16+ providers. $5 free starter credit, NOWPayments crypto, and zero seat fees.",
     "signIn": "Sign in",
     "signOut": "Sign out",
     "createAccount": "Create account",
-    "authPitchBadge": "Instant Onboarding · 44+ Providers",
+    "authPitchBadge": "Instant Onboarding · $5 Free Starter Credit",
     "authPitchTitle": "One unified key. Zero rate-limit downtime.",
     "authPitchSubtitle": "Route OpenAI, Anthropic, Gemini, Ollama, and MCP workloads through an intelligent failover fabric with transparent pay-as-you-go credits.",
     "authPitchItem1Title": "Instant 300+ Coin Checkout",
@@ -1049,7 +1049,7 @@
     "errorInvalidInput": "Enter a valid email address and a password of at least 10 characters.",
     "errorUnexpected": "Something went wrong on our side. Try again in a moment.",
     "balance": "Available balance",
-    "balanceDesc": "Pay-as-you-go inference credit ready across all 44+ providers.",
+    "balanceDesc": "Pay-as-you-go inference credit ready across all 99+ live models.",
     "billingOff": "Metered billing is currently paused (free access mode).",
     "rate": "Transparent rate: ${rate} per million combined tokens.",
     "kpiKeys": "Active API keys",
@@ -1157,7 +1157,8 @@
     "verificationSent": "Verification email sent.",
     "verifyTitle": "Verifying your email",
     "verifyDone": "Your email is verified. Sign in to create API keys and add credits.",
-    "verifyFailed": "This verification link no longer works. Sign in and ask for a new one."
+    "verifyFailed": "This verification link no longer works. Sign in and ask for a new one.",
+    "starterCreditBanner": "Verify your email after signup to automatically unlock $5.00 in free non-expiring Gateway credit — zero card required."
   },
   "billing": {
     "pricing": "Pricing",
@@ -1232,67 +1233,41 @@
     "unmatched": "unmatched sender"
   },
   "landing": {
-    "metaTitle": "Xlaunch Gateway · One API Key for 44+ AI Providers & Zero Downtime",
+    "metaTitle": "Xlaunch Gateway · Unified Multi-Model AI API · $5 Free Starter Credit",
     "metaTitleDefault": "Xlaunch Gateway · Unified LLM Router",
     "nav": {
       "label": "Landing",
       "product": "Product",
       "developers": "Developers",
+      "models": "Live Models",
+      "modelsDesc": "Search 99+ active models across 16+ providers",
       "features": "Capabilities",
-      "featuresDesc": "Failover, caching, compression, and quotas",
+      "featuresDesc": "Failover, caching, compression, and caps",
       "sdk": "Drop-in SDKs",
-      "sdkDesc": "Claude Code, Cursor, Codex, Gemini & cURL",
+      "sdkDesc": "Claude Code, Cursor, Codex, OpenAI & cURL",
       "howItWorks": "Quickstart",
-      "howItWorksDesc": "Cloud account or Docker self-host in 60s",
-      "pricing": "Pricing & Estimator",
-      "pricingDesc": "NOWPayments pay-as-you-go & commercial license",
+      "howItWorksDesc": "Claim $5 free credit and ship in 60 seconds",
+      "pricing": "Pay-As-You-Go Pricing",
+      "pricingDesc": "$5 starter credit, $2/1M tokens, zero seat fees",
       "faq": "FAQ",
-      "faqDesc": "Billing, security, and uptime guarantees",
+      "faqDesc": "Credits, NOWPayments crypto, and API formats",
       "apiDocs": "Interactive API Docs",
       "apiDocsDesc": "OpenAPI 3.1 spec and endpoint reference",
-      "guides": "Client Setup Guides",
-      "guidesDesc": "10+ ready-to-copy agent integrations",
+      "harness": "Xlaunch Agentic Harness",
+      "harnessDesc": "Terminal & desktop coding agent built on Gateway",
       "signIn": "Sign in",
-      "getStarted": "Get Started Free",
+      "getStarted": "Claim $5 Free Credit",
       "themeToggle": "Toggle color theme",
       "language": "Language"
     },
     "hero": {
-      "badge": "44+ Providers · NOWPayments Crypto Checkout · Sub-Second Failover",
-      "title": "One endpoint for 44+ AI providers. Your keys, your rules.",
-      "subtitle": "Stop losing production requests to 429 rate limits and vendor outages. Route OpenAI, Anthropic, Gemini, Ollama, and MCP traffic through one unified gateway — cutting token costs by up to 65% while paying only for what you use.",
-      "ctaPrimary": "Get Your Unified API Key",
-      "ctaSecondary": "Explore Live API Docs",
-      "trustLine": "Instant key setup · 300+ coins via NOWPayments + Sandbox test mode · Zero monthly seat fees"
-    },
-    "sim": {
-      "badge": "Live Routing Simulator",
-      "title": "Watch failover rescue a 429 spike",
-      "strategyLabel": "Strategy",
-      "strategyBalanced": "Balanced",
-      "strategyFastest": "Lowest Latency",
-      "strategySmartest": "Max Intelligence",
-      "strategyFree": "Free-Tier First",
-      "simulate429": "Trigger 429 Spike",
-      "reset": "Reset Fleet",
-      "statusHealthy": "All 44+ upstreams nominal · 0 dropped turns",
-      "statusFailover": "429 intercepted on primary · rerouted in 12ms",
-      "hopPrimary": "Primary Route",
-      "hopBackup": "Auto-Failover Target",
-      "hopCache": "Compression + Cache",
-      "savingsTag": "−41% tokens",
-      "latencyTag": "12ms failover",
-      "cooldowntag": "60s cooldown armed"
-    },
-    "metrics": {
-      "providersVal": "44+",
-      "providersLabel": "Upstream Providers & Free Pools",
-      "formatsVal": "6",
-      "formatsLabel": "Native AI Wire Protocols",
-      "savingsVal": "Up to 65%",
-      "savingsLabel": "Lower Token Spend via Compression",
-      "overheadVal": "< 2ms",
-      "overheadLabel": "Local Routing & Guardrail Overhead"
+      "badge": "$5 Free Starter Credit · Pay-As-You-Go · Zero Seat Fees",
+      "title": "One AI API endpoint. Every top model. Pay only for tokens routed.",
+      "subtitle": "Stop paying monthly per-seat markups or managing a dozen provider billing dashboards. Verify your email for $5 in free credit and route OpenAI, Anthropic, Gemini, Qwen, and Llama through one sub-second failover gateway.",
+      "ctaPrimary": "Claim $5 Free Credit",
+      "ctaBrowseModels": "Browse Live Models",
+      "ctaSecondary": "API Docs",
+      "trustLine": "$5 free on email verification · Non-expiring balance · 6 wire formats · NOWPayments (300+ coins) & USDC/SUI"
     },
     "formats": {
       "label": "Supported wire formats",
@@ -1302,125 +1277,163 @@
       "gemini": "Google Gemini",
       "ollama": "Ollama",
       "mcp": "MCP",
-      "guides": "Browse all 10+ client integration guides"
+      "harnessLink": "Using coding agents? Explore Xlaunch Agentic Harness"
+    },
+    "metrics": {
+      "modelsLabel": "Live models ready via one API key",
+      "providersLabel": "Upstream model providers fused into one pool",
+      "starterLabel": "Instant free credit unlocked on email verify",
+      "overheadVal": "< 3 ms",
+      "overheadLabel": "Median proxy routing & failover overhead"
+    },
+    "sim": {
+      "badge": "Live Routing Simulator",
+      "latencyTag": "Failover · 12 ms recovery",
+      "savingsTag": "65% token & cost reduction",
+      "title": "Select a routing strategy and simulate an upstream 429 burst:",
+      "strategyLabel": "Routing strategy",
+      "strategyBalanced": "Balanced",
+      "strategyCost": "Cost-Saver",
+      "strategyFastest": "Fastest TTFT",
+      "strategySmartest": "Highest IQ",
+      "hopCache": "Semantic Cache: ON",
+      "hopPrimary": "Primary",
+      "hopBackup": "Failover Active",
+      "cooldowntag": "Cooling 429 · Switched",
+      "statusHealthy": "Primary stream healthy — micro-dollar ledger active.",
+      "statusFailover": "429 intercepted on primary — rerouted mid-flight with 0 dropped turns.",
+      "simulate429": "Trigger 429 Spike",
+      "reset": "Restore Primary"
+    },
+    "models": {
+      "kicker": "Live Model Catalog",
+      "title": "99+ models. One unified balance.",
+      "subtitle": "Inspect live enabled routes synced directly from the production gateway. Click any model ID to copy it straight into your API call or set model=\"auto\".",
+      "searchPlaceholder": "Filter by model ID, name, or provider...",
+      "filterTools": "Tools",
+      "filterVision": "Vision",
+      "providerFilterLabel": "Filter by provider",
+      "filterAll": "All providers",
+      "empty": "No active models match your current filter. Clear search or provider pills above.",
+      "badgeTools": "Tools",
+      "badgeVision": "Vision",
+      "useCta": "Use in API",
+      "showAll": "Show all ({count} models)",
+      "showLess": "Show top 12"
     },
     "sdk": {
-      "kicker": "Zero-Rewrite Integration",
-      "title": "Point your existing agents and SDKs at one URL",
-      "subtitle": "Swap two environment variables and keep every tool call, stream, and MCP server working across 44+ models.",
+      "kicker": "Drop-In Compatibility",
+      "title": "Switch in 30 seconds — zero code rewrite",
+      "subtitle": "Point Claude Code, Cursor, Codex CLI, OpenAI SDK, Anthropic SDK, or cURL at gateway.xlaunch.work with your unified API key.",
       "copy": "Copy snippet",
       "copied": "Copied"
     },
     "features": {
-      "kicker": "Built for Conversion & Uptime",
-      "title": "Everything a hosted AI router charges 8% for — engineered for speed and control",
+      "kicker": "Built for Production",
+      "title": "Engineered for speed, failover, and exact cost transparency",
       "wire": {
-        "title": "Five formats, one endpoint",
-        "desc": "OpenAI chat, Anthropic Messages, OpenAI Responses, Gemini, and Ollama all resolve through the same router; MCP tools connect at /mcp."
+        "title": "Six wire formats, one key",
+        "desc": "Speak OpenAI Chat, Responses, Anthropic Messages, Gemini v1beta, Ollama, and MCP through one endpoint."
       },
       "failover": {
-        "title": "Automatic failover and cooldowns",
-        "desc": "429 rate limits, 5xx blips, and dead streams fail over invisibly mid-flight while tripped keys cool down and self-heal."
+        "title": "Sub-second failover & cooldowns",
+        "desc": "Intercept 429 bursts, stalled streams, and malformed tool calls before a single agent turn drops."
       },
       "quotas": {
-        "title": "Per-key quota & spend caps",
-        "desc": "Every provider and customer key enforces its own token budgets and rate headroom so one noisy agent never drains your fleet."
+        "title": "Scoped keys & per-key budgets",
+        "desc": "Mint unlimited team or service API keys with individual dollar caps and model allowlists — zero seat fees."
       },
       "cache": {
         "title": "Zero-latency response cache",
-        "desc": "Repeated evaluations and deterministic tool prompts return straight from memory or SQLite without burning upstream quota."
+        "desc": "Serve repeat prompts, system contexts, and tool schemas directly from edge cache in under 1 ms."
       },
       "compression": {
         "title": "Lossless prompt compression",
-        "desc": "Multi-engine context compaction shrinks repetitive JSON, whitespace, and stale file reads before tokens ever leave your box."
+        "desc": "Trim redundant whitespace and schema boilerplate safely so every topped-up dollar stretches further."
       },
       "analytics": {
-        "title": "Real-time cost & latency telemetry",
-        "desc": "Inspect TTFT, per-hop failover trails, token throughput, and micro-dollar ledger entries from one built-in dashboard."
+        "title": "Micro-dollar ledger telemetry",
+        "desc": "Inspect every credit and per-request token debit recorded atomically down to the micro-dollar."
       },
-      "selfhosted": {
-        "title": "Self-hosted: SQLite, one process",
-        "desc": "Deploy a single Node + SQLite container on your own iron with zero external database dependencies or telemetry leaks."
+      "starter": {
+        "title": "$5 starter credit on verify",
+        "desc": "Verify your email address and immediately test flagship coding and reasoning models with zero card friction."
       },
-      "license": {
-        "title": "Commercially licensed & sovereign",
-        "desc": "Commercial software from Northlatch Labs LLC. Keep every provider secret encrypted at rest inside your own perimeter."
+      "settlement": {
+        "title": "NOWPayments + direct USDC & SUI",
+        "desc": "Top up non-expiring credits with 300+ cryptocurrencies via NOWPayments or direct Base, Ethereum, and Sui transfers."
       }
     },
     "how": {
-      "kicker": "Fastest Path to Production",
-      "title": "Live in under three minutes — hosted or self-hosted",
-      "tabHosted": "Hosted Gateway Portal",
-      "tabSelfHost": "Self-Host (Docker / Node)",
-      "hostedStep1Title": "Create & verify your portal account",
-      "hostedStep1Desc": "Sign up in seconds with instant email verification and zero credit-card friction.",
-      "hostedStep2Title": "Top up via NOWPayments (300+ coins) or Sandbox",
-      "hostedStep2Desc": "Fund credits with USDC, BTC, ETH, SOL, or SUI — or verify your integration in Sandbox test mode first.",
-      "hostedStep3Title": "Mint your API key & ship",
-      "hostedStep3Desc": "Drop your xlaunch-* key into Claude Code, Cursor, Codex, or OpenAI SDKs and route immediately.",
-      "step1": {
-        "title": "Deploy the gateway",
-        "desc": "One Docker container, or plain npm on any machine running Node 20.18+.",
-        "alt": "…or run bare-metal without Docker:"
-      },
-      "step2": {
-        "title": "Add your provider keys",
-        "desc": "Connect your paid or free-tier keys; the gateway mints one unified key in return:"
-      },
-      "step3": {
-        "title": "Point your clients at one endpoint",
-        "desc": "Any OpenAI, Anthropic, Gemini, or Ollama client works unchanged — with automatic failover built in.",
-        "alt": "\"model\": \"auto\" lets the live scorer pick the fastest healthy upstream; any catalog id pins that model."
-      }
+      "kicker": "60-Second Quickstart",
+      "title": "From signup to live multi-model inference in three steps",
+      "hostedStep1Title": "Create your account & verify email (+$5 free)",
+      "hostedStep1Desc": "Register in 15 seconds. Email verification automatically credits $5.00 in free non-expiring API balance.",
+      "hostedStep2Title": "Mint your xlaunch-* key & point your client",
+      "hostedStep2Desc": "Generate a scoped API key inside the Customer Portal and drop it into OpenAI, Anthropic, Cursor, or Claude Code.",
+      "hostedStep3Title": "Top up strictly when you scale",
+      "hostedStep3Desc": "Add non-expiring credit packets with 300+ coins via NOWPayments or direct USDC/SUI — zero recurring subscriptions.",
+      "consoleTitle": "One balance, instant Portal visibility",
+      "consoleDesc": "Track per-key spend, crypto top-ups, and micro-dollar request debits in real time."
     },
     "pricing": {
-      "kicker": "Transparent Economics",
-      "title": "Honest licensing: pay only for tokens or run on your own iron",
-      "paygBadge": "Most Popular · Instant Access",
-      "paygTitle": "Pay-As-You-Go Gateway Credits",
+      "kicker": "Usage-Metered Pricing",
+      "title": "Pay strictly per token. Zero licenses, zero seat tax.",
+      "starterTitle": "Starter Credit",
+      "starterPrice": "$0",
+      "starterPriceNote": "includes $5 free balance",
+      "starterDesc": "Everything needed to benchmark production prompts across all live models before adding funds.",
+      "starterBullet1": "$5.00 starter credit unlocked automatically on email verification",
+      "starterBullet2": "Full access to all 99+ live models and 6 API wire protocols",
+      "starterBullet3": "No credit card, no expiring trial, no seat minimums",
+      "starterCta": "Claim $5 Free Credit",
+      "paygBadge": "Most Popular · Usage-Only",
+      "paygTitle": "Pay-As-You-Go Credits",
       "paygPrice": "$2",
       "paygPriceNote": "per 1M combined tokens",
-      "paygDesc": "Instant access to 44+ providers behind one key. Fund with 300+ cryptocurrencies via NOWPayments.io or direct SUI/USDC.",
-      "paygBullet1": "Instant NOWPayments checkout + Sandbox test mode for risk-free verification",
-      "paygBullet2": "Zero monthly seat tax, zero hidden markup, micro-dollar ledger transparency",
-      "paygBullet3": "Automatic multi-provider failover, response cache, and prompt compression included",
-      "paygCta": "Start with Gateway Credits",
-      "software": "Self-Hosted Enterprise",
-      "price": "Licence required",
-      "priceNote": "proprietary, self-hosted",
-      "bulletSoftware": "Commercial software licence from Northlatch Labs LLC for internal production and white-label gateway deployments.",
-      "bulletInference": "Bring your own provider keys — plus 44+ bundled free-tier providers with automatic quota rotation.",
-      "bulletHosted": "Built-in customer portal, NOWPayments IPN webhooks, and on-chain treasury settlement ready out of the box.",
-      "cta": "Create your account",
+      "paygDesc": "Non-expiring balance funded anytime via 300+ cryptocurrencies on NOWPayments or direct Base/ETH USDC & SUI.",
+      "paygBullet1": "Top up $5 to $10,000+ anytime — balance never expires",
+      "paygBullet2": "Zero monthly recurring charges, zero per-seat markup",
+      "paygBullet3": "Automatic failover, response cache & prompt compression included",
+      "paygCta": "Start Building Now",
+      "scaleTitle": "High-Volume & Teams",
+      "scalePrice": "$100+",
+      "scalePriceNote": "credit packs · 0% license fee",
+      "scaleDesc": "Give your entire engineering org or agent fleet shared high-throughput pools billed purely on tokens.",
+      "scaleBullet1": "Unlimited team API keys — zero per-user SaaS seat tax",
+      "scaleBullet2": "Per-key dollar quotas, rate isolation & atomic audit ledger",
+      "scaleBullet3": "Priority multi-provider failover and direct on-chain settlement",
+      "scaleCta": "Create Team Account",
       "estTitle": "Interactive Monthly Spend Estimator",
-      "estSubtitle": "Slide or pick your monthly token volume to compare pay-as-you-go gateway spend against multi-seat AI tools.",
+      "estSubtitle": "Compare pure usage-metered Gateway spend against fixed multi-seat AI subscriptions.",
       "estTokensLabel": "Monthly volume",
       "estGatewayCost": "Estimated Gateway spend",
-      "estSeatCompare": "vs. 10-seat SaaS bundle (~$250/mo)"
+      "estSeatCompare": "vs. 10-seat AI SaaS (~$250+/mo with unused seats)"
     },
     "faq": {
       "kicker": "Common Questions",
-      "title": "Everything engineering teams ask before switching",
-      "q1": "How do NOWPayments crypto top-ups and Sandbox tests work?",
-      "a1": "Inside your verified Portal account, choose any USD top-up amount and pay with 300+ cryptocurrencies via NOWPayments.io (including USDC on Base/Ethereum, BTC, ETH, SOL, and SUI). When Sandbox mode is enabled, you can trigger a one-click simulated test payment to verify instant balance crediting end to end.",
-      "q2": "Do I have to rewrite my existing OpenAI, Anthropic, or Gemini code?",
-      "a2": "No. Simply point your base URL at the gateway and pass your minted xlaunch-* API key. OpenAI Chat, OpenAI Responses, Anthropic Messages, Gemini v1beta, Ollama, and MCP are all translated natively.",
-      "q3": "What happens when an upstream provider returns 429 or drops a stream?",
-      "a3": "The fallback engine intercepts rate limits, stalled first bytes, and malformed tool calls before the turn is committed, cools down the failing key automatically, and retries on the next highest-scoring healthy provider.",
-      "q4": "Can we run the entire gateway inside our own VPC?",
-      "a4": "Yes. Xlaunch Gateway ships as a single-process Node + SQLite Docker container. Encrypted provider keys, analytics, and customer ledgers stay strictly inside your infrastructure."
+      "title": "Clear answers on credits, crypto checkout, and routing",
+      "q1": "How do I claim the $5 free starter credit?",
+      "a1": "Create an account on gateway.xlaunch.work/portal/signup and click the verification link mailed to your inbox. As soon as your email is verified, $5.00 in live non-expiring API credit is atomically credited to your balance — no credit card required.",
+      "q2": "How do NOWPayments crypto top-ups and direct USDC/SUI transfers work?",
+      "a2": "Inside the Customer Portal, pick any USD amount ($5 minimum) and check out with 300+ cryptocurrencies via NOWPayments.io, or link your Sui / Base / Ethereum wallet for direct on-chain USDC & SUI transfers that credit automatically.",
+      "q3": "Do I have to rewrite existing OpenAI, Anthropic, or Gemini code?",
+      "a3": "No. Keep your existing SDKs and tools — just point the base URL at https://gateway.xlaunch.work and swap in your minted xlaunch-* API key. OpenAI Chat, Responses, Anthropic Messages, Gemini v1beta, Ollama, and MCP work out of the box.",
+      "q4": "Do Gateway credits expire, or are there software licenses or seat fees?",
+      "a4": "Neither. Credits never expire, and there are zero software licenses, zero monthly subscriptions, and zero per-seat charges. You can mint unlimited API keys for your team and pay strictly per routed token."
     },
     "bottomCta": {
-      "title": "Ready to eliminate AI rate-limit outages for good?",
-      "subtitle": "Create your account in 30 seconds, test with NOWPayments Sandbox or live crypto, and route across 44+ providers immediately.",
-      "primary": "Launch Your Gateway Key",
+      "title": "Start routing across 99+ models with $5 free credit.",
+      "subtitle": "Verify your email in 30 seconds, mint an xlaunch-* API key, and pay strictly per token as you scale.",
+      "primary": "Claim $5 Free Credit",
       "secondary": "Open Customer Portal"
     },
     "footer": {
-      "license": "Proprietary — all rights reserved",
+      "tagline": "Usage-metered multi-model AI gateway",
       "navLabel": "Footer",
-      "apiDocs": "API reference",
-      "integrationGuides": "Client setup guides"
+      "apiDocs": "API Reference",
+      "harness": "Xlaunch Harness",
+      "createAccount": "Create Account"
     }
   }
 }

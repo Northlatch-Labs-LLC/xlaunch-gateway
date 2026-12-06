@@ -1023,11 +1023,11 @@
   },
   "portal": {
     "title": "Votre espace passerelle",
-    "headerTagline": "Une seule clé API unifiée pour 44+ fournisseurs d’IA. Recharges crypto NOWPayments instantanées, suivi en temps réel et zéro frais mensuels par siège.",
+    "headerTagline": "Une clé API pour 99+ modèles IA sur 16+ fournisseurs. 5 $ offerts, crypto NOWPayments et zéro frais par siège.",
     "signIn": "Se connecter",
     "signOut": "Se déconnecter",
     "createAccount": "Créer un compte",
-    "authPitchBadge": "Démarrage instantané · 44+ fournisseurs",
+    "authPitchBadge": "Démarrage instantané · 5 $ de crédit offert",
     "authPitchTitle": "Une clé unifiée. Zéro interruption par limite de débit.",
     "authPitchSubtitle": "Acheminez vos charges OpenAI, Anthropic, Gemini, Ollama et MCP via une passerelle à basculement automatique avec crédit à l’usage.",
     "authPitchItem1Title": "Paiement instantané 300+ cryptos",
@@ -1049,7 +1049,7 @@
     "errorInvalidInput": "Saisissez une adresse e-mail valide et un mot de passe d'au moins 10 caractères.",
     "errorUnexpected": "Un problème est survenu de notre côté. Réessayez dans un instant.",
     "balance": "Solde disponible",
-    "balanceDesc": "Crédit d'inférence prêt à l'emploi sur plus de 44 fournisseurs.",
+    "balanceDesc": "Crédit à l'usage prêt pour l'ensemble des 99+ modèles actifs.",
     "billingOff": "La facturation à l’usage est actuellement en pause (mode gratuit).",
     "rate": "Tarif transparent : {rate} $ par million de jetons cumulés.",
     "kpiKeys": "Clés API actives",
@@ -1157,7 +1157,8 @@
     "verificationSent": "E-mail de vérification envoyé.",
     "verifyTitle": "Vérification de votre e-mail",
     "verifyDone": "Votre e-mail est vérifié. Connectez-vous pour créer vos clés API.",
-    "verifyFailed": "Ce lien de vérification ne fonctionne plus. Connectez-vous et demandez-en un autre."
+    "verifyFailed": "Ce lien de vérification ne fonctionne plus. Connectez-vous et demandez-en un autre.",
+    "starterCreditBanner": "Vérifiez votre e-mail après inscription pour recevoir automatiquement 5,00 $ de crédit Gateway gratuit sans expiration."
   },
   "billing": {
     "pricing": "Tarification",
@@ -1232,195 +1233,207 @@
     "unmatched": "expéditeur inconnu"
   },
   "landing": {
-    "metaTitle": "Xlaunch Gateway · Une clé API pour 44+ fournisseurs d'IA sans interruption",
+    "metaTitle": "Xlaunch Gateway · API IA multi-modèles unifiée · 5 $ de crédit offert",
     "metaTitleDefault": "Xlaunch Gateway · Routeur LLM unifié",
     "nav": {
-      "label": "Page d'accueil",
+      "label": "Navigation",
       "product": "Produit",
       "developers": "Développeurs",
+      "models": "Modèles en direct",
+      "modelsDesc": "Explorez 99+ modèles actifs sur 16+ fournisseurs",
       "features": "Capacités",
-      "featuresDesc": "Basculement, cache, compression et quotas",
-      "sdk": "SDK prêts à l’emploi",
-      "sdkDesc": "Claude Code, Cursor, Codex, Gemini et cURL",
+      "featuresDesc": "Bascule auto, cache, compression et plafonds",
+      "sdk": "SDK prêts à l'emploi",
+      "sdkDesc": "Claude Code, Cursor, Codex, OpenAI & cURL",
       "howItWorks": "Démarrage rapide",
-      "howItWorksDesc": "Portail cloud ou Docker en 60s",
-      "pricing": "Tarifs & Estimateur",
-      "pricingDesc": "Paiement à l’usage NOWPayments et licence",
+      "howItWorksDesc": "Réclamez 5 $ offerts et démarrez en 60 s",
+      "pricing": "Tarifs à l'usage",
+      "pricingDesc": "5 $ offerts, 2 $/1M jetons, zéro licence par siège",
       "faq": "FAQ",
-      "faqDesc": "Facturation, sécurité et disponibilité",
-      "apiDocs": "Documentation API interactive",
-      "apiDocsDesc": "Spécification OpenAPI 3.1 et endpoints",
-      "guides": "Guides de configuration",
-      "guidesDesc": "10+ intégrations clients prêtes à copier",
-      "signIn": "Se connecter",
-      "getStarted": "Commencer gratuitement",
-      "themeToggle": "Changer le thème",
+      "faqDesc": "Crédits, crypto NOWPayments et formats API",
+      "apiDocs": "Documentation API",
+      "apiDocsDesc": "Spécification OpenAPI 3.1 interactive",
+      "harness": "Xlaunch Agentic Harness",
+      "harnessDesc": "Agent de code terminal & bureau propulsé par Gateway",
+      "signIn": "Connexion",
+      "getStarted": "Réclamer 5 $ offerts",
+      "themeToggle": "Changer de thème",
       "language": "Langue"
     },
     "hero": {
-      "badge": "44+ Fournisseurs · Paiement Crypto NOWPayments · Basculement <1s",
-      "title": "Un endpoint pour plus de 44 fournisseurs d'IA. Vos clés, vos règles.",
-      "subtitle": "Ne perdez plus de requêtes de production face aux limites 429 et pannes. Routez OpenAI, Anthropic, Gemini, Ollama et MCP via une passerelle unifiée — réduisez vos coûts jusqu'à 65 %.",
-      "ctaPrimary": "Créer un compte",
-      "ctaSecondary": "Lire la documentation API",
-      "trustLine": "Clé instantanée · 300+ cryptos via NOWPayments + Sandbox test · Zéro frais par siège"
-    },
-    "sim": {
-      "badge": "Simulateur de routage en direct",
-      "title": "Observez le basculement absorber un pic 429",
-      "strategyLabel": "Stratégie",
-      "strategyBalanced": "Équilibrée",
-      "strategyFastest": "Latence min.",
-      "strategySmartest": "Intelligence max.",
-      "strategyFree": "Palier gratuit",
-      "simulate429": "Simuler un pic 429",
-      "reset": "Réinitialiser",
-      "statusHealthy": "44+ fournisseurs nominaux · 0 requête perdue",
-      "statusFailover": "429 intercepté · basculé en 12 ms",
-      "hopPrimary": "Route principale",
-      "hopBackup": "Cible de basculement",
-      "hopCache": "Compression + Cache",
-      "savingsTag": "−41 % jetons",
-      "latencyTag": "bascule 12 ms",
-      "cooldowntag": "repos 60 s activé"
-    },
-    "metrics": {
-      "providersVal": "44+",
-      "providersLabel": "Fournisseurs & paliers gratuits",
-      "formatsVal": "6",
-      "formatsLabel": "Protocoles IA natifs",
-      "savingsVal": "Jusqu'à 65 %",
-      "savingsLabel": "Économie de jetons via compression",
-      "overheadVal": "< 2 ms",
-      "overheadLabel": "Latence locale de routage"
+      "badge": "5 $ de crédit offert · À l'usage · Zéro frais par siège",
+      "title": "Un point d'accès IA unifié. Tous les meilleurs modèles. Payez au jeton.",
+      "subtitle": "Cessez de payer des abonnements par siège ou de jongler avec dix facturations fournisseurs. Vérifiez votre e-mail pour recevoir 5 $ de crédit gratuit et routez OpenAI, Anthropic, Gemini, Qwen et Llama avec bascule automatique.",
+      "ctaPrimary": "Réclamer 5 $ offerts",
+      "ctaBrowseModels": "Voir les modèles",
+      "ctaSecondary": "Docs API",
+      "trustLine": "5 $ offerts à la vérification e-mail · Solde sans expiration · 6 protocoles · NOWPayments (300+ cryptos) & USDC/SUI"
     },
     "formats": {
-      "label": "Formats pris en charge",
+      "label": "Protocoles supportés",
       "openai": "OpenAI",
       "anthropic": "Anthropic Messages",
       "responses": "OpenAI Responses",
       "gemini": "Google Gemini",
       "ollama": "Ollama",
       "mcp": "MCP",
-      "guides": "Voir les 10+ guides de configuration client"
+      "harnessLink": "Vous utilisez des agents de code ? Découvrez Xlaunch Harness"
+    },
+    "metrics": {
+      "modelsLabel": "Modèles actifs prêts via une seule clé API",
+      "providersLabel": "Fournisseurs amont fusionnés en un seul pool",
+      "starterLabel": "Crédit gratuit débloqué dès la vérification e-mail",
+      "overheadVal": "< 3 ms",
+      "overheadLabel": "Surcoût médian de routage et bascule"
+    },
+    "sim": {
+      "badge": "Simulateur de routage en direct",
+      "latencyTag": "Bascule · reprise 12 ms",
+      "savingsTag": "-65 % de coût en jetons",
+      "title": "Choisissez une stratégie et simulez un pic 429 en amont :",
+      "strategyLabel": "Stratégie de routage",
+      "strategyBalanced": "Équilibré",
+      "strategyCost": "Économique",
+      "strategyFastest": "Latence min",
+      "strategySmartest": "Qualité max",
+      "hopCache": "Cache sémantique : ON",
+      "hopPrimary": "Principal",
+      "hopBackup": "Secours actif",
+      "cooldowntag": "429 isolé · Basculé",
+      "statusHealthy": "Flux principal sain — grand livre micro-dollar actif.",
+      "statusFailover": "429 intercepté sur le primaire — reroutage transparent sans perte.",
+      "simulate429": "Simuler un pic 429",
+      "reset": "Rétablir le primaire"
+    },
+    "models": {
+      "kicker": "Catalogue en direct",
+      "title": "99+ modèles. Un seul solde unifié.",
+      "subtitle": "Consultez les modèles actifs synchronisés directement depuis la passerelle de production. Cliquez sur un identifiant pour le copier ou utilisez model=\"auto\".",
+      "searchPlaceholder": "Filtrer par ID, nom ou fournisseur...",
+      "filterTools": "Outils",
+      "filterVision": "Vision",
+      "providerFilterLabel": "Filtrer par fournisseur",
+      "filterAll": "Tous les fournisseurs",
+      "empty": "Aucun modèle actif ne correspond aux filtres sélectionnés.",
+      "badgeTools": "Outils",
+      "badgeVision": "Vision",
+      "useCta": "Utiliser",
+      "showAll": "Tout afficher ({count} modèles)",
+      "showLess": "Afficher le top 12"
     },
     "sdk": {
-      "kicker": "Intégration sans réécriture",
-      "title": "Connectez vos agents existants sur une seule URL",
-      "subtitle": "Modifiez deux variables d’environnement et gardez appels d’outils, flux et MCP sur 44+ modèles.",
+      "kicker": "Compatibilité immédiate",
+      "title": "Basculez en 30 secondes sans réécrire votre code",
+      "subtitle": "Pointez Claude Code, Cursor, Codex CLI, OpenAI SDK, Anthropic SDK ou cURL vers gateway.xlaunch.work avec votre clé unifiée.",
       "copy": "Copier",
       "copied": "Copié"
     },
     "features": {
-      "kicker": "Conçu pour la conversion et la fiabilité",
-      "title": "Tout ce qu'une API hébergée facture 8 % — conçu pour la vitesse et le contrôle",
+      "kicker": "Conçu pour la production",
+      "title": "Vitesse, résilience multi-fournisseurs et transparence tarifaire",
       "wire": {
-        "title": "Cinq formats, un seul endpoint",
-        "desc": "OpenAI Chat, Anthropic Messages, OpenAI Responses, Gemini et Ollama convergent vers le même routeur ; MCP se connecte sur /mcp."
+        "title": "Six protocoles, une seule clé",
+        "desc": "OpenAI Chat, Responses, Anthropic Messages, Gemini v1beta, Ollama et MCP derrière un point d'accès unique."
       },
       "failover": {
-        "title": "Basculement et repos automatiques",
-        "desc": "Les erreurs 429, pannes 5xx et flux coupés basculent sans perte tandis que la clé fautive se repose."
+        "title": "Bascule sous la seconde",
+        "desc": "Intercepte les quotas 429 et flux bloqués avant qu'un tour d'agent n'échoue."
       },
       "quotas": {
-        "title": "Quotas et plafonds par clé",
-        "desc": "Chaque clé applique ses propres budgets de jetons et limites afin qu’un agent ne bloque jamais le reste."
+        "title": "Clés illimitées et plafonds dédiés",
+        "desc": "Créez autant de clés d'équipe que nécessaire avec plafonds en dollars — zéro taxe par siège."
       },
       "cache": {
-        "title": "Cache de réponses ultra-rapide",
-        "desc": "Les requêtes identiques sont servies depuis la mémoire ou SQLite sans consommer votre quota."
+        "title": "Cache de réponse < 1 ms",
+        "desc": "Servez prompts répétitifs et schémas d'outils directement depuis le cache."
       },
       "compression": {
-        "title": "Compression sans perte des prompts",
-        "desc": "Compacte JSON répétitifs, espaces et lectures redondantes avant l’envoi vers le fournisseur."
+        "title": "Compression de prompt sans perte",
+        "desc": "Réduisez automatiquement les jetons redondants pour allonger la durée de chaque crédit."
       },
       "analytics": {
-        "title": "Télémétrie coûts et latence",
-        "desc": "Suivez TTFT, traces de basculement, jetons et grand livre en micro-dollars depuis le tableau de bord."
+        "title": "Grand livre au micro-dollar",
+        "desc": "Vérifiez chaque crédit et chaque débit de requête au micro-dollar près."
       },
-      "selfhosted": {
-        "title": "Auto-hébergé : SQLite, un processus",
-        "desc": "Un seul conteneur Node + SQLite sur votre infrastructure, sans base externe."
+      "starter": {
+        "title": "5 $ offerts à la vérification",
+        "desc": "Vérifiez votre e-mail pour tester immédiatement les modèles phares sans carte bancaire."
       },
-      "license": {
-        "title": "Licence commerciale souveraine",
-        "desc": "Logiciel commercial de Northlatch Labs LLC. Vos clés restent chiffrées dans votre périmètre."
+      "settlement": {
+        "title": "NOWPayments + USDC & SUI directs",
+        "desc": "Rechargez des crédits sans expiration avec 300+ cryptos ou en USDC (Base/ETH) et SUI."
       }
     },
     "how": {
-      "kicker": "Mise en production rapide",
-      "title": "Opérationnel en moins de trois minutes",
-      "tabHosted": "Portail hébergé",
-      "tabSelfHost": "Auto-hébergé (Docker / Node)",
-      "hostedStep1Title": "Créez et vérifiez votre compte",
-      "hostedStep1Desc": "Inscription en quelques secondes sans carte bancaire requise.",
-      "hostedStep2Title": "Rechargez via NOWPayments (300+ cryptos) ou Sandbox",
-      "hostedStep2Desc": "Payez en USDC, BTC, ETH, SOL ou SUI — ou validez en mode test Sandbox.",
-      "hostedStep3Title": "Générez votre clé API et lancez",
-      "hostedStep3Desc": "Collez votre clé xlaunch-* dans Claude Code, Cursor, Codex ou le SDK OpenAI.",
-      "step1": {
-        "title": "Déployez la passerelle",
-        "desc": "Un conteneur Docker, ou simplement npm sur toute machine avec Node 20.18+.",
-        "alt": "…ou sans Docker :"
-      },
-      "step2": {
-        "title": "Ajoutez vos clés de fournisseur",
-        "desc": "Collez vos clés dans la page Keys ; la passerelle vous remet une clé unifiée :"
-      },
-      "step3": {
-        "title": "Pointez vos clients vers un seul endpoint",
-        "desc": "Tout client OpenAI, Anthropic, Gemini ou Ollama fonctionne sans changement.",
-        "alt": "\"model\": \"auto\" choisit le meilleur fournisseur sain ; tout identifiant du catalogue épingle ce modèle."
-      }
+      "kicker": "Démarrage en 60 secondes",
+      "title": "De l'inscription aux appels multi-modèles en trois étapes",
+      "hostedStep1Title": "Créez votre compte & vérifiez l'e-mail (+5 $ offerts)",
+      "hostedStep1Desc": "L'inscription prend 15 secondes. La validation e-mail crédite automatiquement 5,00 $ sans expiration.",
+      "hostedStep2Title": "Créez votre clé xlaunch-* & connectez votre outil",
+      "hostedStep2Desc": "Générez une clé API dans le portail et configurez OpenAI, Anthropic, Cursor ou Claude Code.",
+      "hostedStep3Title": "Rechargez uniquement selon vos besoins",
+      "hostedStep3Desc": "Ajoutez des crédits sans expiration via 300+ cryptos NOWPayments ou transfert direct USDC/SUI.",
+      "consoleTitle": "Un solde clair, suivi en temps réel",
+      "consoleDesc": "Suivez vos clés, recharges crypto et débits au micro-dollar en direct dans le portail."
     },
     "pricing": {
-      "kicker": "Modèle transparent",
-      "title": "Des licences honnêtes : payez au jeton ou déployez chez vous",
-      "paygBadge": "Populaire · Accès immédiat",
-      "paygTitle": "Crédits passerelle à l’usage",
+      "kicker": "Tarification à l'usage",
+      "title": "Payez strictement au jeton. Zéro licence, zéro frais par siège.",
+      "starterTitle": "Crédit Démarrage",
+      "starterPrice": "0 $",
+      "starterPriceNote": "inclut 5 $ de crédit offert",
+      "starterDesc": "Tout ce qu'il faut pour tester vos prompts en production avant la moindre recharge.",
+      "starterBullet1": "5,00 $ crédités automatiquement dès la vérification e-mail",
+      "starterBullet2": "Accès complet aux 99+ modèles actifs et 6 protocoles API",
+      "starterBullet3": "Aucune carte requise, aucun essai limité dans le temps",
+      "starterCta": "Réclamer 5 $ offerts",
+      "paygBadge": "Plus populaire · À l'usage",
+      "paygTitle": "Crédits Pay-As-You-Go",
       "paygPrice": "2 $",
-      "paygPriceNote": "par 1M de jetons cumulés",
-      "paygDesc": "Accès instantané à 44+ fournisseurs. Rechargez en 300+ cryptos via NOWPayments.io ou SUI/USDC.",
-      "paygBullet1": "Paiement NOWPayments instantané + mode test Sandbox sans risque",
-      "paygBullet2": "Zéro abonnement par siège et grand livre transparent en micro-dollars",
-      "paygBullet3": "Basculement automatique, cache et compression inclus",
-      "paygCta": "Démarrer avec des crédits",
-      "software": "Entreprise auto-hébergée",
-      "price": "Licence requise",
-      "priceNote": "propriétaire, auto-hébergé",
-      "bulletSoftware": "Licence commerciale Northlatch Labs LLC pour la production interne et les déploiements dédiés.",
-      "bulletInference": "Apportez vos propres clés fournisseurs — plus 44+ fournisseurs gratuits inclus.",
-      "bulletHosted": "Portail client, webhooks IPN NOWPayments et règlements sur chaîne prêts à l’emploi.",
-      "cta": "Créer un compte",
-      "estTitle": "Estimateur mensuel interactif",
-      "estSubtitle": "Comparez le coût à l’usage selon votre volume mensuel de jetons.",
+      "paygPriceNote": "par 1M de jetons combinés",
+      "paygDesc": "Solde sans expiration rechargeable via 300+ cryptos sur NOWPayments ou transfert direct USDC/SUI.",
+      "paygBullet1": "Rechargez de 5 $ à 10 000 $+ à tout moment — solde sans expiration",
+      "paygBullet2": "Aucun abonnement mensuel ni coût par utilisateur",
+      "paygBullet3": "Bascule auto, cache et compression de prompt inclus",
+      "paygCta": "Commencer maintenant",
+      "scaleTitle": "Volume & Équipes",
+      "scalePrice": "100 $+",
+      "scalePriceNote": "packs de crédit · 0 $ de licence",
+      "scaleDesc": "Partagez des pools haute capacité avec toute votre équipe ou flotte d'agents sur facture d'usage pure.",
+      "scaleBullet1": "Clés d'équipe illimitées sans frais par siège SaaS",
+      "scaleBullet2": "Plafonds par clé, isolation de débit et audit micro-dollar",
+      "scaleBullet3": "Routage prioritaire multi-fournisseurs et règlement on-chain",
+      "scaleCta": "Créer un compte équipe",
+      "estTitle": "Estimateur de dépense mensuelle",
+      "estSubtitle": "Comparez votre coût réel au jeton face aux abonnements SaaS par siège.",
       "estTokensLabel": "Volume mensuel",
       "estGatewayCost": "Coût estimé Gateway",
-      "estSeatCompare": "vs. forfait SaaS 10 sièges (~250 $/mois)"
+      "estSeatCompare": "vs. 10 sièges SaaS (~250 $+/mois même inutilisés)"
     },
     "faq": {
       "kicker": "Questions fréquentes",
-      "title": "Réponses rapides avant déploiement",
-      "q1": "Comment fonctionnent NOWPayments et le mode test Sandbox ?",
-      "a1": "Dans votre portail vérifié, choisissez un montant USD et réglez dans 300+ cryptomonnaies via NOWPayments.io. En mode Sandbox, un clic simule le règlement et crédite instantanément votre solde.",
-      "q2": "Dois-je réécrire mon code OpenAI, Anthropic ou Gemini ?",
-      "a2": "Non. Pointez simplement votre URL de base vers la passerelle avec votre clé xlaunch-*. Les six formats sont traduits nativement.",
-      "q3": "Que se passe-t-il en cas d’erreur 429 ou de coupure ?",
-      "a3": "Le moteur intercepte les erreurs avant l’envoi au client, met la clé en repos et bascule vers le prochain fournisseur disponible.",
-      "q4": "Pouvons-nous héberger la passerelle dans notre VPC ?",
-      "a4": "Oui. Xlaunch Gateway fonctionne dans un unique conteneur Node + SQLite, gardant toutes vos clés chez vous."
+      "title": "Réponses claires sur les crédits, cryptos et protocoles",
+      "q1": "Comment obtenir les 5 $ de crédit de démarrage ?",
+      "a1": "Créez un compte sur gateway.xlaunch.work/portal/signup puis cliquez sur le lien envoyé par e-mail. Dès confirmation, 5,00 $ de crédit sans expiration sont ajoutés automatiquement à votre solde.",
+      "q2": "Comment fonctionnent NOWPayments et les dépôts directs USDC/SUI ?",
+      "a2": "Dans le portail client, choisissez le montant souhaité (5 $ minimum) et payez avec 300+ cryptomonnaies via NOWPayments.io, ou liez votre portefeuille Sui / Base / Ethereum pour des transferts USDC et SUI directs.",
+      "q3": "Dois-je réécrire mon code OpenAI, Anthropic ou Gemini ?",
+      "a3": "Non. Conservez vos SDK actuels en pointant simplement l'URL de base vers https://gateway.xlaunch.work avec votre clé xlaunch-*. OpenAI Chat, Responses, Anthropic, Gemini v1beta, Ollama et MCP fonctionnent directement.",
+      "q4": "Les crédits expirent-ils ou y a-t-il des licences logicielles ?",
+      "a4": "Jamais. Vos crédits n'expirent pas, et il n'existe ni licence logicielle, ni abonnement mensuel, ni frais par siège."
     },
     "bottomCta": {
-      "title": "Prêt à éliminer les pannes de limites API ?",
-      "subtitle": "Créez votre compte en 30 secondes, testez en Sandbox ou en crypto réelle, et routez sur 44+ fournisseurs.",
-      "primary": "Créer ma clé passerelle",
-      "secondary": "Ouvrir le portail client"
+      "title": "Routez sur 99+ modèles dès maintenant avec 5 $ offerts.",
+      "subtitle": "Vérifiez votre e-mail en 30 secondes, générez une clé xlaunch-* et payez uniquement au jeton.",
+      "primary": "Réclamer 5 $ offerts",
+      "secondary": "Ouvrir le portail"
     },
     "footer": {
-      "license": "Propriétaire — tous droits réservés",
+      "tagline": "Passerelle IA multi-modèles à l'usage",
       "navLabel": "Pied de page",
       "apiDocs": "Référence API",
-      "integrationGuides": "Guides de configuration des clients"
+      "harness": "Xlaunch Harness",
+      "createAccount": "Créer un compte"
     }
   }
 }

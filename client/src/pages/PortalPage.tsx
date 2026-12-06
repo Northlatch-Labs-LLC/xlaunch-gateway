@@ -397,6 +397,11 @@ function SignedOut({ onSignedIn }: { onSignedIn: () => void }) {
             />
             {attempted && <FieldError error={passwordError} />}
           </div>
+          {mode === 'signup' && (
+            <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3 py-2.5 text-xs text-emerald-900 dark:text-emerald-200">
+              {t('portal.starterCreditBanner')}
+            </div>
+          )}
           {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
           <Button type="submit" className="cta-shimmer w-full" disabled={submit.isPending}>
             {mode === 'login' ? t('portal.signIn') : t('portal.createAccount')}
