@@ -13,6 +13,7 @@ export const USD = 1_000_000;
 const PRICE_PER_MTOK_KEY = 'billing_usd_per_million_tokens';
 const SUI_RATE_KEY = 'billing_sui_usd_rate';
 const BILLING_ENABLED_KEY = 'billing_enabled';
+const STARTER_CREDIT_USD_KEY = 'billing_starter_credit_usd';
 
 /** Charged per million combined input+output tokens when nothing is configured. */
 const DEFAULT_USD_PER_MTOK = 2;
@@ -85,6 +86,36 @@ export function suiUsdRate(): number {
  */
 export function setSuiUsdRate(usd: number): void {
   setSetting(SUI_RATE_KEY, String(usd));
+}
+
+/**
+ * Starter credit (in USD) granted once when a customer verifies their email.
+ * Operator setting overrides BILLING_STARTER_CREDIT_USD; defaults to 0 when unset.
+ */
+export function starterCreditUsd(): number {
+  const raw = getSetting(STARTER_CREDIT_USD_KEY);
+  if (raw !== undefined) {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed >= 0) return parsed;
+  }
+  const envRaw = process.env.BILLING_STARTER_CREDIT_USD?.trim();
+  if (envRaw) {
+    const parsed = Number(envRaw);
+    if (Number.isFinite(parsed) && parsed >= 0) return parsed;
+  }
+  return 0;
+}
+
+/**
+ * Set the starter credit amount in USD granted once on email verification.
+ */
+export function setStarterCreditUsd(usd: number): void {
+  setSetting(STARTER_CREDIT_USD_KEY, String(usd));
+}
+
+/** Starter credit converted to integer micro-dollars. */
+export function starterCreditMicros(): number {
+  return Math.max(0, Math.round(starterCreditUsd() * USD));
 }
 
 /**

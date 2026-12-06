@@ -798,3 +798,35 @@ customerRouter.post('/harness-verify', (req: Request, res: Response) => {
   // needs no address; the account's email rides no unauthenticated endpoint.
   res.json({ ok: true });
 });
+
+// Public read-only catalog summary for marketing & customer discovery pages.
+// Never exposes internal key ids, custom endpoints, or credentials.
+customerRouter.get('/catalog', (_req: Request, res: Response) => {
+  const rows = getDb().prepare(`
+    SELECT model_id, display_name, platform, context_window, supports_tools, supports_vision
+    FROM models
+    WHERE enabled = 1 AND platform != 'custom'
+    ORDER BY intelligence_rank ASC, speed_rank ASC, id ASC
+    LIMIT 500
+  `).all() as {
+    model_id: string;
+    display_name: string;
+    platform: string;
+    context_window: number | null;
+    supports_tools: number;
+    supports_vision: number;
+  }[];
+  const providers = new Set(rows.map(r => r.platform));
+  res.json({
+    totalModels: rows.length,
+    totalProviders: providers.size,
+    models: rows.map(r => ({
+      id: r.model_id,
+      displayName: r.display_name,
+      platform: r.platform,
+      contextWindow: r.context_window,
+      supportsTools: r.supports_tools === 1,
+      supportsVision: r.supports_vision === 1,
+    })),
+  });
+});

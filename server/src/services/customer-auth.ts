@@ -9,6 +9,7 @@
 import crypto from 'crypto';
 import { getDb } from '../db/index.js';
 import { hashPassword, verifyPassword } from '../lib/password.js';
+import { starterCreditMicros } from './billing.js';
 
 /** How long a customer session stays valid. */
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -338,6 +339,20 @@ export function verifyEmailToken(
     db.prepare('UPDATE customers SET email_verified = 1 WHERE id = ?').run(row.customer_id);
     db.prepare('UPDATE customer_email_verifications SET used_at_ms = ? WHERE token_hash = ?')
       .run(Date.now(), hash);
+    const grant = starterCreditMicros();
+    if (grant > 0) {
+      const already = db.prepare(
+        "SELECT 1 FROM billing_ledger WHERE customer_id = ? AND reason = 'starter credit' LIMIT 1",
+      ).get(row.customer_id);
+      if (!already) {
+        db.prepare(`
+          INSERT INTO billing_ledger (customer_id, kind, usd_micros, reason, ref_id, input_tokens, output_tokens)
+          VALUES (?, 'credit', ?, 'starter credit', NULL, 0, 0)
+        `).run(row.customer_id, grant);
+        db.prepare('UPDATE customers SET balance_micros = balance_micros + ? WHERE id = ?')
+          .run(grant, row.customer_id);
+      }
+    }
   });
   apply();
   return { ok: true, customer: { id: row.customer_id, email: row.email, emailVerified: true } };

@@ -43,4 +43,7 @@ jobs:
           languages: javascript-typescript
           paths-ignore: |
             dist
-      - uses: github/codeql-action/analyze@v3
+      - name: CodeQL analyze
+        uses: github/codeql-action/analyze@v3
+        # Private GitHub Free org repos lack GHAS SARIF upload; keep npm audit as the hard block.
+        continue-on-error: true

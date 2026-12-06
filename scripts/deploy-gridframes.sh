@@ -17,6 +17,8 @@ REGISTRY_IMAGE="localhost:5000/xlaunch/gateway"
 PUBLIC_BASE_URL="${PUBLIC_BASE_URL:-https://gateway.xlaunch.work}"
 DISABLE_ADMIN_SURFACE_VAL="${DISABLE_ADMIN_SURFACE:-false}"
 DASHBOARD_ORIGINS_VAL="${DASHBOARD_ORIGINS:-https://xlaunch.work,https://www.xlaunch.work,https://gateway.xlaunch.work}"
+XLAUNCH_PORTAL_URL_VAL="${XLAUNCH_PORTAL_URL:-https://gateway.xlaunch.work/portal}"
+BILLING_STARTER_CREDIT_USD_VAL="${BILLING_STARTER_CREDIT_USD:-5}"
 
 REMOTE_PATH_EXPORT='export PATH="/usr/local/bin:/opt/homebrew/bin:$HOME/.orbstack/bin:$PATH"'
 
@@ -124,6 +126,8 @@ remote_swap() {
     ensure_env 'PUBLIC_URL' '${PUBLIC_BASE_URL}'
     ensure_env 'DISABLE_ADMIN_SURFACE' '${DISABLE_ADMIN_SURFACE_VAL}'
     ensure_env 'DASHBOARD_ORIGINS' '${DASHBOARD_ORIGINS_VAL}'
+    ensure_env 'XLAUNCH_PORTAL_URL' '${XLAUNCH_PORTAL_URL_VAL}'
+    ensure_env 'BILLING_STARTER_CREDIT_USD' '${BILLING_STARTER_CREDIT_USD_VAL}'
     chmod 600 .env
 
     sed -i '' -E \"s|^([[:space:]]*image:[[:space:]]*)'?[^' ]+'?|\\1'${REGISTRY_IMAGE}:${target_tag}'|\" docker-compose.yaml
@@ -174,6 +178,11 @@ remote_swap() {
     echo \"Post-swap CORS: apex=\${cors_apex:-<missing>} www=\${cors_www:-<missing>}\"
     [ \"\$cors_apex\" = 'https://xlaunch.work' ] || { rollback_swap; exit 1; }
     [ \"\$cors_www\" = 'https://www.xlaunch.work' ] || { rollback_swap; exit 1; }
+    signup_check=\$(curl -sk -o /dev/null -w '%{http_code}' -H 'Host: gateway.xlaunch.work' -H 'Content-Type: application/json' -d '{\"email\":\"invalid\",\"password\":\"short\"}' https://127.0.0.1:443/customer-api/signup)
+    catalog_check=\$(curl -sk -o /dev/null -w '%{http_code}' -H 'Host: gateway.xlaunch.work' https://127.0.0.1:443/customer-api/catalog)
+    echo \"Post-swap customer gates: /customer-api/signup(invalid)=\$signup_check /customer-api/catalog=\$catalog_check\"
+    [ \"\$signup_check\" = '400' ] || { rollback_swap; exit 1; }
+    [ \"\$catalog_check\" = '200' ] || { rollback_swap; exit 1; }
     echo \"Deploy verified cleanly on ${SLVDEV_HOST}: tag=${target_tag}\"
   "
 }
