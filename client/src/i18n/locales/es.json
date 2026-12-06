@@ -1111,7 +1111,7 @@
     "harnessNoSessions": "No hay sesiones de Harness activas.",
     "harnessSessionLabel": "Sesión #{id}",
     "harnessExpires": "caduca {date}",
-    "harnessMintedToken": "Token de acceso Harness creado. Abre la URL o copia este token:",
+    "harnessMintedToken": "Token de acceso de Harness creado. Abre la URL de abajo o copia este token para tu sesión:",
     "harnessCapReached": "Alcanzado el máximo de 5 sesiones activas. Revoca primero una sesión abajo.",
     "harnessRevoked": "Sesión de Harness revocada.",
     "noTreasury": "Aún no hay dirección configurada. Usa NOWPayments o contacta al operador.",
@@ -1248,7 +1248,7 @@
       "howItWorks": "Inicio rápido",
       "howItWorksDesc": "Reclama $5 gratis y empieza en 60 segundos",
       "pricing": "Precios por uso",
-      "pricingDesc": "$5 de inicio, $2/1M tokens, cero licencias",
+      "pricingDesc": "$5 de inicio, $2/1M tokens, cero cargos por asiento",
       "faq": "Preguntas",
       "faqDesc": "Créditos, cripto NOWPayments y formatos API",
       "apiDocs": "Documentación API",
@@ -1378,7 +1378,7 @@
     },
     "pricing": {
       "kicker": "Precios por uso",
-      "title": "Paga solo por tokens. Cero licencias, cero cargos por asiento.",
+      "title": "Paga solo por tokens. Cero suscripciones, cero cargos por asiento.",
       "starterTitle": "Crédito Inicial",
       "starterPrice": "$0",
       "starterPriceNote": "incluye $5 gratis",
@@ -1398,7 +1398,7 @@
       "paygCta": "Empezar ahora",
       "scaleTitle": "Alto Volumen y Equipos",
       "scalePrice": "$100+",
-      "scalePriceNote": "paquetes de crédito · 0 % licencia",
+      "scalePriceNote": "paquetes de crédito · tarifa fija $2/1M",
       "scaleDesc": "Comparte pools de alto rendimiento entre todo tu equipo o flota de agentes pagando solo tokens.",
       "scaleBullet1": "Claves de equipo ilimitadas sin impuesto SaaS por asiento",
       "scaleBullet2": "Límites por clave, aislamiento y auditoría al micro-dólar",
@@ -1419,8 +1419,8 @@
       "a2": "En el Portal de Clientes elige cualquier monto en USD ($5 mínimo) y paga con más de 300 criptomonedas vía NOWPayments.io, o vincula tu wallet de Sui / Base / Ethereum para depósitos directos.",
       "q3": "¿Debo reescribir mi código de OpenAI, Anthropic o Gemini?",
       "a3": "No. Conserva tus SDK actuales cambiando solo la URL base a https://gateway.xlaunch.work y usando tu clave xlaunch-*. OpenAI Chat, Responses, Anthropic, Gemini v1beta, Ollama y MCP funcionan sin cambios.",
-      "q4": "¿Caducan los créditos o existen licencias de software?",
-      "a4": "Nunca. Los créditos no caducan y no hay licencias comerciales, suscripciones mensuales ni tarifas por asiento."
+      "q4": "¿Caducan los créditos o requieren una suscripción mensual?",
+      "a4": "Nunca. Los créditos no caducan y no existen suscripciones mensuales ni tarifas por asiento. Crea claves ilimitadas para tu equipo y paga estrictamente por cada token enrutado."
     },
     "bottomCta": {
       "title": "Empieza a enrutar en 99+ modelos con $5 gratis.",

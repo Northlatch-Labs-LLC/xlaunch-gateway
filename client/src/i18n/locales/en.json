@@ -1111,7 +1111,7 @@
     "harnessNoSessions": "No active harness sessions right now.",
     "harnessSessionLabel": "Session #{id}",
     "harnessExpires": "expires {date}",
-    "harnessMintedToken": "Harness access token created. Open the URL or paste this token if self-hosted:",
+    "harnessMintedToken": "Harness access token created. Open the URL below or copy this token for your session:",
     "harnessCapReached": "Maximum of 5 active harness sessions reached. Revoke an unused session below first.",
     "harnessRevoked": "Harness session revoked.",
     "noTreasury": "No direct treasury address is configured yet. Use NOWPayments checkout or contact the operator.",
@@ -1378,7 +1378,7 @@
     },
     "pricing": {
       "kicker": "Usage-Metered Pricing",
-      "title": "Pay strictly per token. Zero licenses, zero seat tax.",
+      "title": "Pay strictly per token. Zero subscriptions, zero seat tax.",
       "starterTitle": "Starter Credit",
       "starterPrice": "$0",
       "starterPriceNote": "includes $5 free balance",
@@ -1398,7 +1398,7 @@
       "paygCta": "Start Building Now",
       "scaleTitle": "High-Volume & Teams",
       "scalePrice": "$100+",
-      "scalePriceNote": "credit packs · 0% license fee",
+      "scalePriceNote": "credit packs · flat $2/1M rate",
       "scaleDesc": "Give your entire engineering org or agent fleet shared high-throughput pools billed purely on tokens.",
       "scaleBullet1": "Unlimited team API keys — zero per-user SaaS seat tax",
       "scaleBullet2": "Per-key dollar quotas, rate isolation & atomic audit ledger",
@@ -1419,8 +1419,8 @@
       "a2": "Inside the Customer Portal, pick any USD amount ($5 minimum) and check out with 300+ cryptocurrencies via NOWPayments.io, or link your Sui / Base / Ethereum wallet for direct on-chain USDC & SUI transfers that credit automatically.",
       "q3": "Do I have to rewrite existing OpenAI, Anthropic, or Gemini code?",
       "a3": "No. Keep your existing SDKs and tools — just point the base URL at https://gateway.xlaunch.work and swap in your minted xlaunch-* API key. OpenAI Chat, Responses, Anthropic Messages, Gemini v1beta, Ollama, and MCP work out of the box.",
-      "q4": "Do Gateway credits expire, or are there software licenses or seat fees?",
-      "a4": "Neither. Credits never expire, and there are zero software licenses, zero monthly subscriptions, and zero per-seat charges. You can mint unlimited API keys for your team and pay strictly per routed token."
+      "q4": "Do Gateway credits expire or require a monthly subscription?",
+      "a4": "Never. Credits do not expire, and there are zero monthly subscriptions or per-seat charges. Mint unlimited API keys for your team and pay strictly per routed token."
     },
     "bottomCta": {
       "title": "Start routing across 99+ models with $5 free credit.",
