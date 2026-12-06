@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 //
-// Mounts the redesigned LandingPage with real i18n dictionaries and verifies
-// every conversion section, interactive simulator, SDK switcher, feature grid,
-// onboarding steps, dual pricing + estimator, FAQ accordion, CTAs, and footer.
+// Mounts the redesigned Controlled-Velocity LandingPage with real i18n
+// dictionaries and verifies every conversion section: hero + routing simulator,
+// live model catalog explorer, SDK switcher, 8-card feature bento, quickstart,
+// pure usage-metered pricing + estimator, FAQ, closing CTA, and zero private
+// GitHub or license-sales regressions.
 import { beforeAll, describe, expect, it } from 'vitest'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -10,7 +12,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { I18nProvider } from '@/i18n/I18nProvider'
 import LandingPage from '@/pages/LandingPage'
 
-const GITHUB_URL = 'https://github.com/Northlatch-Labs-LLC/xlaunch-gateway'
+const PRIVATE_GITHUB_URL = 'https://github.com/Northlatch-Labs-LLC/xlaunch-gateway'
 
 let root: Root | null = null
 
@@ -33,7 +35,7 @@ async function renderLanding(): Promise<void> {
 }
 
 describe('landing page at /', () => {
-  it('renders every marketing section, simulator, SDK switcher, pricing, and FAQ in the DOM', async () => {
+  it('renders every commercial acquisition section without license or private-repo links', async () => {
     await renderLanding()
     const text = document.body.textContent ?? ''
 
@@ -45,8 +47,9 @@ describe('landing page at /', () => {
 
     // Hero & routing simulator.
     expect(document.querySelector('h1')?.textContent).toBe(
-      'One endpoint for 44+ AI providers. Your keys, your rules.',
+      'One AI API endpoint. Every top model. Pay only for tokens routed.',
     )
+    expect(text).toContain('Claim $5 Free Credit')
     expect(text).toContain('Live Routing Simulator')
     expect(text).toContain('Trigger 429 Spike')
 
@@ -55,46 +58,53 @@ describe('landing page at /', () => {
       expect(text).toContain(chip)
     }
 
+    // Live Model Catalog section (#models).
+    expect(text).toContain('99+ models. One unified balance.')
+    expect(text).toContain('Qwen3 Coder')
+    expect(text).toContain('Gemini 3.5 Flash')
+
     // SDK switcher.
     expect(text).toContain('Claude Code')
     expect(text).toContain('ANTHROPIC_BASE_URL')
 
-    // Feature grid: eight cards, headings from the i18n files.
+    // Hosted feature grid (eight cards, zero self-host/license cards).
     const featureTitles = [
-      'Five formats, one endpoint',
-      'Automatic failover and cooldowns',
-      'Per-key quota & spend caps',
+      'Six wire formats, one key',
+      'Sub-second failover & cooldowns',
+      'Scoped keys & per-key budgets',
       'Zero-latency response cache',
       'Lossless prompt compression',
-      'Real-time cost & latency telemetry',
-      'Self-hosted: SQLite, one process',
-      'Commercially licensed & sovereign',
+      'Micro-dollar ledger telemetry',
+      '$5 starter credit on verify',
+      'NOWPayments + direct USDC & SUI',
     ]
     for (const title of featureTitles) expect(text).toContain(title)
 
-    // How it works: real deployment commands remain visible.
-    expect(text).toContain('Deploy the gateway')
-    expect(text).toContain('docker compose up -d --build')
-    expect(text).toContain('npm start --workspace server')
-    expect(text).toContain('POST /v1/chat/completions')
-
-    // Pricing: NOWPayments pay-as-you-go + commercial licence + spend estimator.
-    expect(text).toContain('Pay-As-You-Go Gateway Credits')
-    expect(text).toContain('NOWPayments.io')
-    expect(text).toContain('Licence required')
+    // Usage-metered pricing + spend estimator.
+    expect(text).toContain('Starter Credit')
+    expect(text).toContain('Pay-As-You-Go Credits')
+    expect(text).toContain('High-Volume & Teams')
+    expect(text).toContain('NOWPayments')
     expect(text).toContain('Interactive Monthly Spend Estimator')
     expect(text).toContain('$100/mo')
 
     // Interactive FAQ.
-    expect(text).toContain('How do NOWPayments crypto top-ups and Sandbox tests work?')
+    expect(text).toContain('How do I claim the $5 free starter credit?')
 
-    // Footer: repo, license, API docs.
+    // Regression guards: never expose private GitHub 404 or license-fee messaging.
+    expect(text).not.toContain('Licence required')
+    expect(text).not.toContain('Self-Hosted Enterprise')
+    expect(text).not.toContain('Proprietary — all rights reserved')
+    const anchors = Array.from(document.querySelectorAll('a'))
+    expect(anchors.some(a => a.href.startsWith(PRIVATE_GITHUB_URL))).toBe(false)
+
+    // Footer: brand, API docs, Harness link.
     expect(text).toContain('© 2026 Northlatch Labs LLC')
-    expect(text).toContain('Proprietary — all rights reserved')
-    expect(text).toContain('API reference')
+    expect(text).toContain('Usage-metered multi-model AI gateway')
+    expect(text).toContain('API Reference')
   })
 
-  it('toggles interactive routing simulator, SDK tabs, and spend estimator', async () => {
+  it('toggles interactive routing simulator, SDK tabs, model filters, and spend estimator', async () => {
     await renderLanding()
 
     const simBtn = Array.from(document.querySelectorAll('button')).find(
@@ -125,22 +135,22 @@ describe('landing page at /', () => {
     expect(document.body.textContent).toContain('$500/mo')
   })
 
-  it('links out to GitHub, API docs, and portal signup/signin', async () => {
+  it('links out to API docs, Xlaunch Harness, and portal signup/signin', async () => {
     await renderLanding()
-    const github = Array.from(document.querySelectorAll('a')).find(
-      a => a.href === GITHUB_URL,
+    const harnessLink = Array.from(document.querySelectorAll('a')).find(
+      a => a.href === 'https://xlaunch.work/' || a.href === 'https://xlaunch.work',
     )
-    expect(github).toBeDefined()
+    expect(harnessLink).toBeDefined()
     const portalLinks = Array.from(document.querySelectorAll('a[href="/portal"]'))
     expect(portalLinks.length).toBeGreaterThanOrEqual(2)
     const signupLinks = Array.from(document.querySelectorAll('a[href="/portal/signup"]'))
-    expect(signupLinks.length).toBeGreaterThanOrEqual(3)
+    expect(signupLinks.length).toBeGreaterThanOrEqual(4)
     const apiDocs = Array.from(document.querySelectorAll('a')).find(a => a.getAttribute('href') === '/v1/docs')
     expect(apiDocs).toBeDefined()
   })
 
   it('claims the marketing document title', async () => {
     await renderLanding()
-    expect(document.title).toBe('Xlaunch Gateway · One API Key for 44+ AI Providers & Zero Downtime')
+    expect(document.title).toBe('Xlaunch Gateway · Unified Multi-Model AI API · $5 Free Starter Credit')
   })
 })
