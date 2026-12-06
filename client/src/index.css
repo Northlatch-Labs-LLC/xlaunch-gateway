@@ -312,3 +312,15 @@
     border-color: rgb(69 197 128 / 0.35);
     background-color: rgb(69 197 128 / 0.08);
 }
+
+.cv-btn-primary {
+    background-color: #45c580 !important;
+    color: #07110b !important;
+    border-color: #45c580 !important;
+    font-weight: 600;
+}
+
+.cv-btn-primary:hover {
+    background-color: #5ad490 !important;
+    border-color: #5ad490 !important;
+}
