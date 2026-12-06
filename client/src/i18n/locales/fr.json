@@ -1111,7 +1111,7 @@
     "harnessNoSessions": "Aucune session Harness active pour le moment.",
     "harnessSessionLabel": "Session n°{id}",
     "harnessExpires": "expire le {date}",
-    "harnessMintedToken": "Jeton d'accès Harness créé. Ouvrez l'URL ou copiez ce jeton :",
+    "harnessMintedToken": "Jeton d'accès Harness créé. Ouvrez l'URL ci-dessous ou copiez ce jeton pour votre session :",
     "harnessCapReached": "Limite de 5 sessions Harness actives atteinte. Révoquez d'abord une session ci-dessous.",
     "harnessRevoked": "Session Harness révoquée.",
     "noTreasury": "Aucune adresse de trésorerie configurée. Utilisez NOWPayments ou contactez l'exploitant.",
@@ -1248,7 +1248,7 @@
       "howItWorks": "Démarrage rapide",
       "howItWorksDesc": "Réclamez 5 $ offerts et démarrez en 60 s",
       "pricing": "Tarifs à l'usage",
-      "pricingDesc": "5 $ offerts, 2 $/1M jetons, zéro licence par siège",
+      "pricingDesc": "5 $ offerts, 2 $/1M jetons, zéro frais par siège",
       "faq": "FAQ",
       "faqDesc": "Crédits, crypto NOWPayments et formats API",
       "apiDocs": "Documentation API",
@@ -1378,7 +1378,7 @@
     },
     "pricing": {
       "kicker": "Tarification à l'usage",
-      "title": "Payez strictement au jeton. Zéro licence, zéro frais par siège.",
+      "title": "Payez strictement au jeton. Zéro abonnement, zéro frais par siège.",
       "starterTitle": "Crédit Démarrage",
       "starterPrice": "0 $",
       "starterPriceNote": "inclut 5 $ de crédit offert",
@@ -1398,7 +1398,7 @@
       "paygCta": "Commencer maintenant",
       "scaleTitle": "Volume & Équipes",
       "scalePrice": "100 $+",
-      "scalePriceNote": "packs de crédit · 0 $ de licence",
+      "scalePriceNote": "packs de crédit · tarif fixe 2 $/1M",
       "scaleDesc": "Partagez des pools haute capacité avec toute votre équipe ou flotte d'agents sur facture d'usage pure.",
       "scaleBullet1": "Clés d'équipe illimitées sans frais par siège SaaS",
       "scaleBullet2": "Plafonds par clé, isolation de débit et audit micro-dollar",
@@ -1419,8 +1419,8 @@
       "a2": "Dans le portail client, choisissez le montant souhaité (5 $ minimum) et payez avec 300+ cryptomonnaies via NOWPayments.io, ou liez votre portefeuille Sui / Base / Ethereum pour des transferts USDC et SUI directs.",
       "q3": "Dois-je réécrire mon code OpenAI, Anthropic ou Gemini ?",
       "a3": "Non. Conservez vos SDK actuels en pointant simplement l'URL de base vers https://gateway.xlaunch.work avec votre clé xlaunch-*. OpenAI Chat, Responses, Anthropic, Gemini v1beta, Ollama et MCP fonctionnent directement.",
-      "q4": "Les crédits expirent-ils ou y a-t-il des licences logicielles ?",
-      "a4": "Jamais. Vos crédits n'expirent pas, et il n'existe ni licence logicielle, ni abonnement mensuel, ni frais par siège."
+      "q4": "Les crédits expirent-ils ou nécessitent-ils un abonnement mensuel ?",
+      "a4": "Jamais. Vos crédits n'expirent pas, et il n'existe aucun abonnement mensuel ni frais par siège. Créez des clés d'équipe illimitées et payez uniquement au jeton routé."
     },
     "bottomCta": {
       "title": "Routez sur 99+ modèles dès maintenant avec 5 $ offerts.",

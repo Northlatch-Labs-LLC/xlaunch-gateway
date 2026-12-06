@@ -91,10 +91,13 @@ describe('landing page at /', () => {
     // Interactive FAQ.
     expect(text).toContain('How do I claim the $5 free starter credit?')
 
-    // Regression guards: never expose private GitHub 404 or license-fee messaging.
+    // Regression guards: never expose private GitHub 404 or license/reseller messaging.
     expect(text).not.toContain('Licence required')
     expect(text).not.toContain('Self-Hosted Enterprise')
     expect(text).not.toContain('Proprietary — all rights reserved')
+    expect(text).not.toContain('0% license fee')
+    expect(text).not.toContain('sell API calls to your own customers')
+    expect(text).not.toContain('Zero licenses')
     const anchors = Array.from(document.querySelectorAll('a'))
     expect(anchors.some(a => a.href.startsWith(PRIVATE_GITHUB_URL))).toBe(false)
 

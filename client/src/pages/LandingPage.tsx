@@ -1055,7 +1055,7 @@ export default function LandingPage() {
           </div>
         </Section>
 
-        {/* Pure Usage-Metered Pricing + Interactive Spend Estimator (Zero Licenses, Zero Seat Tax) */}
+        {/* Pure Usage-Metered Pricing + Interactive Spend Estimator (Zero Subscriptions, Zero Seat Tax) */}
         <Section id="pricing" kicker={t('landing.pricing.kicker')} title={t('landing.pricing.title')}>
           <div className="grid gap-5 lg:grid-cols-3">
             {/* Tier 1: $5 Free Starter Credit */}
@@ -1133,7 +1133,7 @@ export default function LandingPage() {
               </Link>
             </div>
 
-            {/* Tier 3: Scale & High-Volume Credit Pools (Zero License Fee, Zero Seat Caps) */}
+            {/* Tier 3: Scale & High-Volume Credit Pools (Zero Subscriptions, Zero Seat Caps) */}
             <div className="spotlight-card flex flex-col rounded-3xl border bg-card p-6 sm:p-7">
               <p className="text-sm font-semibold text-muted-foreground">{t('landing.pricing.scaleTitle')}</p>
               <p className="mt-4 text-4xl font-semibold tracking-tight">
