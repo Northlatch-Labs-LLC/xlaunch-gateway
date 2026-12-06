@@ -524,7 +524,7 @@ export default function LandingPage() {
   ]
 
   return (
-    <div className="flex min-h-screen flex-col bg-background">
+    <div className="flex min-h-screen flex-col overflow-x-clip bg-background">
       {/* Scroll telemetry rail */}
       <div
         aria-hidden="true"
@@ -669,16 +669,18 @@ export default function LandingPage() {
               {t('landing.nav.signIn')}
             </Link>
 
-            <Link
-              to="/portal/signup"
-              className={buttonVariants({
-                size: 'sm',
-                className: 'cta-shimmer hidden bg-emerald-600 text-white hover:bg-emerald-500 sm:inline-flex',
-              })}
-            >
-              {t('landing.nav.getStarted')}
-              <ArrowRight className="size-3.5" aria-hidden="true" />
-            </Link>
+            <span className="hidden sm:inline-flex">
+              <Link
+                to="/portal/signup"
+                className={buttonVariants({
+                  size: 'sm',
+                  className: 'cta-shimmer cv-btn-primary',
+                })}
+              >
+                {t('landing.nav.getStarted')}
+                <ArrowRight className="size-3.5" aria-hidden="true" />
+              </Link>
+            </span>
           </div>
         </div>
       </header>
@@ -716,7 +718,7 @@ export default function LandingPage() {
                   to="/portal/signup"
                   className={buttonVariants({
                     size: 'lg',
-                    className: 'cta-shimmer h-11 bg-emerald-600 px-6 text-base text-white shadow-sm hover:bg-emerald-500',
+                    className: 'cta-shimmer cv-btn-primary h-11 px-6 text-base shadow-sm',
                   })}
                 >
                   {t('landing.hero.ctaPrimary')}
@@ -1042,7 +1044,7 @@ export default function LandingPage() {
                   to="/portal/signup"
                   className={buttonVariants({
                     size: 'lg',
-                    className: 'cta-shimmer shrink-0 bg-emerald-500 text-neutral-950 hover:bg-emerald-400',
+                    className: 'cta-shimmer cv-btn-primary shrink-0',
                   })}
                 >
                   {t('landing.hero.ctaPrimary')}
@@ -1123,7 +1125,7 @@ export default function LandingPage() {
                 to="/portal/signup"
                 className={buttonVariants({
                   size: 'lg',
-                  className: 'cta-shimmer mt-8 h-11 w-full bg-emerald-600 text-sm text-white hover:bg-emerald-500',
+                  className: 'cta-shimmer cv-btn-primary mt-8 h-11 w-full text-sm',
                 })}
               >
                 {t('landing.pricing.paygCta')}
@@ -1254,7 +1256,7 @@ export default function LandingPage() {
                 to="/portal/signup"
                 className={buttonVariants({
                   size: 'lg',
-                  className: 'cta-shimmer h-11 bg-emerald-500 px-6 text-base font-semibold text-neutral-950 hover:bg-emerald-400',
+                  className: 'cta-shimmer cv-btn-primary h-11 px-6 text-base',
                 })}
               >
                 {t('landing.bottomCta.primary')}
