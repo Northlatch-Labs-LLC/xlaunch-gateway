@@ -5,7 +5,7 @@ import { z } from 'zod';
 import type { ChatMessage, ChatToolCall, TokenUsage } from '@xlaunch-gateway/shared/types.js';
 import { type RouteResult, type ResolvedChain, type ChainRow, routeRequest, resolveRoutingChain, resolveModelGroupCandidates, resolveStickyPreference, hasEnabledVisionModel, hasEnabledToolsModel, routingReserveTokens } from '../services/router.js';
 import { getDb } from '../db/index.js';
-import { resolveAuth, prependSystemPrompt, type ResolvedAuth } from '../lib/system-prompt.js';
+import { resolveAuth, prependSystemPrompt, isModelAllowedForAuth, type ResolvedAuth } from '../lib/system-prompt.js';
 import { validateSession } from '../services/auth.js';
 import { exceededCap, exceededAccountCapForProfile, type CapStatus } from '../services/client-profile-quota.js';
 import { outOfCredit } from '../services/billing.js';
@@ -86,6 +86,53 @@ function requireInferenceAuth(req: Request, res: Response): ResolvedAuth | null 
   return auth;
 }
 
+export type SpendCapCheckResult =
+  | { ok: true }
+  | { ok: false; status: 402 | 429; code: string; message: string; retryAfterSec?: number };
+
+/**
+ * Pure spend-cap check across customer balance, account-wide shared cap, and
+ * per-key cap so every wire format (OpenAI, Anthropic, Gemini, Ollama) can
+ * enforce identical limits with its native error envelope.
+ */
+export function checkSpendCap(auth: ResolvedAuth): SpendCapCheckResult {
+  if (auth.kind !== 'profile') return { ok: true };
+  // An unpaid account is refused before its token cap is even consulted: the
+  // cap limits a paying customer, the balance decides whether they are one.
+  if (outOfCredit(auth.profileId)) {
+    return {
+      ok: false,
+      status: 402,
+      code: 'account_balance_exhausted',
+      message: `Account balance exhausted for "${auth.name}". Add credit to continue.`,
+    };
+  }
+  // The account cap bounds every key the customer owns together (the Team
+  // shared budget). Checked after credit and before the per-key cap so a team
+  // that spent its shared allowance is told that, not blamed on one key.
+  const account = exceededAccountCapForProfile(auth.profileId);
+  if (account) {
+    const window = account.period === 'total' ? 'total' : `this ${account.period}`;
+    return {
+      ok: false,
+      status: 429,
+      code: 'account_cap_reached',
+      message: `Account token cap reached: ${String(account.used)} of ${String(account.cap)} tokens used ${window} across all keys.`,
+      retryAfterSec: account.period === 'day' ? 3600 : 86400,
+    };
+  }
+  const status: CapStatus | undefined = exceededCap(auth.profileId);
+  if (!status) return { ok: true };
+  const window = status.period === 'total' ? 'total' : `this ${status.period}`;
+  return {
+    ok: false,
+    status: 429,
+    code: 'client_profile_cap_reached',
+    message: `Token cap reached for "${auth.name}": ${String(status.used)} of ${String(status.cap)} tokens used ${window}.`,
+    retryAfterSec: status.period === 'day' ? 3600 : 86400,
+  };
+}
+
 /**
  * Refuse a profile key that has spent its token allowance. Checked before
  * routing so an exhausted consumer costs the operator nothing, and reported as
@@ -96,45 +143,37 @@ function requireInferenceAuth(req: Request, res: Response): ResolvedAuth | null 
  * @returns whether the request may continue.
  */
 export function enforceSpendCap(auth: ResolvedAuth, res: Response): boolean {
-  if (auth.kind !== 'profile') return true;
-  // An unpaid account is refused before its token cap is even consulted: the
-  // cap limits a paying customer, the balance decides whether they are one.
-  const unpaid = outOfCredit(auth.profileId);
-  if (unpaid) {
-    res.status(402).json({
-      error: {
-        message: `Account balance exhausted for "${auth.name}". Add credit to continue.`,
-        type: 'insufficient_quota',
-        code: 'account_balance_exhausted',
-      },
-    });
-    return false;
+  const verdict = checkSpendCap(auth);
+  if (verdict.ok) return true;
+  if (verdict.retryAfterSec !== undefined) {
+    res.setHeader('Retry-After', String(verdict.retryAfterSec));
   }
-  // The account cap bounds every key the customer owns together (the Team
-  // shared budget). Checked after credit and before the per-key cap so a team
-  // that spent its shared allowance is told that, not blamed on one key.
-  const account = exceededAccountCapForProfile(auth.profileId);
-  if (account) {
-    const window = account.period === 'total' ? 'total' : `this ${account.period}`;
-    res.setHeader('Retry-After', account.period === 'day' ? '3600' : '86400');
-    res.status(429).json({
-      error: {
-        message: `Account token cap reached: ${String(account.used)} of ${String(account.cap)} tokens used ${window} across all keys.`,
-        type: 'insufficient_quota',
-        code: 'account_cap_reached',
-      },
-    });
-    return false;
-  }
-  const status: CapStatus | undefined = exceededCap(auth.profileId);
-  if (!status) return true;
-  const window = status.period === 'total' ? 'total' : `this ${status.period}`;
-  res.setHeader('Retry-After', status.period === 'day' ? '3600' : '86400');
-  res.status(429).json({
+  res.status(verdict.status).json({
     error: {
-      message: `Token cap reached for "${auth.name}": ${String(status.used)} of ${String(status.cap)} tokens used ${window}.`,
+      message: verdict.message,
       type: 'insufficient_quota',
-      code: 'client_profile_cap_reached',
+      code: verdict.code,
+    },
+  });
+  return false;
+}
+
+/**
+ * Enforce a client-profile key's model allowlist on OpenAI-shaped routes.
+ */
+export function enforceModelAllowlist(
+  auth: ResolvedAuth,
+  requestedModel: string | undefined,
+  res: Response,
+): boolean {
+  if (isModelAllowedForAuth(auth, requestedModel)) return true;
+  const label = requestedModel?.trim() || 'auto';
+  const keyName = auth.kind === 'profile' ? auth.name : 'key';
+  res.status(403).json({
+    error: {
+      message: `Model "${label}" is not permitted by key "${keyName}" allowlist.`,
+      type: 'permission_error',
+      code: 'model_not_allowed',
     },
   });
   return false;
@@ -366,7 +405,8 @@ export function setStickyModel(messages: ChatMessage[], modelDbId: number, sessi
 // OpenAI-compatible /models endpoint (used by Hermes for metadata) 
 // shows API models which is linked by the user
 proxyRouter.get('/models', (req: Request, res: Response) => {
-  if (!requireInferenceAuth(req, res)) return;
+  const auth = requireInferenceAuth(req, res);
+  if (!auth) return;
 
   // By default we return the WHOLE catalog (one row per model id), each tagged
   // with whether it is currently usable, so a client can see everything and know
@@ -455,49 +495,61 @@ proxyRouter.get('/models', (req: Request, res: Response) => {
   };
   const es = esValues[String(req.query.execution_status ?? '').toLowerCase()];
   const esFiltered = es ? listed.filter(m => m.executionStatus === es) : listed;
+  const hasAllowlist = auth.kind === 'profile' && Boolean(auth.allowedModels && auth.allowedModels.length > 0);
+  const catalogEntries = hasAllowlist
+    ? esFiltered.filter(m => isModelAllowedForAuth(auth, m.id))
+    : esFiltered;
 
   res.json({
     object: 'list',
     data: [
-      {
-        id: AUTO_MODEL_ID,
-        object: 'model',
-        created: 0,
-        owned_by: 'xlaunch-gateway',
-        name: 'Auto (router picks the best available model)',
-        context_window: autoContextWindow,
-        // `context_length` is OpenRouter's field name and the one most
-        // OpenAI-compatible clients read; emit both so whichever a client
-        // looks for is populated. Additive — clients ignore unknown fields.
-        context_length: autoContextWindow,
-        available: true,
-        unavailable_reason: null,
-      },
-      {
-        id: FUSION_MODEL_ID,
-        object: 'model',
-        created: 0,
-        owned_by: 'xlaunch-gateway',
-        name: 'Fusion (panel of models answer in parallel, a judge synthesizes one answer)',
-        context_window: autoContextWindow,
-        context_length: autoContextWindow,
-        // Available whenever auto is — fusion needs at least one routable model.
-        available: autoContextWindow != null,
-        unavailable_reason: autoContextWindow != null ? null : 'no_models',
-      },
-      ...claudeFamilyEntries,
-      ...profileRows.map(p => ({
-        id: `auto:${p.name.toLowerCase()}`,
-        object: 'model',
-        created: 0,
-        owned_by: 'xlaunch-gateway',
-        name: `Auto: ${p.name} (named fallback chain)`,
-        context_window: p.max_ctx,
-        context_length: p.max_ctx,
-        available: p.usable === 1,
-        unavailable_reason: p.usable === 1 ? null : 'no_models',
-      })),
-      ...esFiltered.map(m => ({
+      ...(hasAllowlist
+        ? []
+        : [
+            {
+              id: AUTO_MODEL_ID,
+              object: 'model',
+              created: 0,
+              owned_by: 'xlaunch-gateway',
+              name: 'Auto (router picks the best available model)',
+              context_window: autoContextWindow,
+              // `context_length` is OpenRouter's field name and the one most
+              // OpenAI-compatible clients read; emit both so whichever a client
+              // looks for is populated. Additive — clients ignore unknown fields.
+              context_length: autoContextWindow,
+              available: true,
+              unavailable_reason: null,
+            },
+            {
+              id: FUSION_MODEL_ID,
+              object: 'model',
+              created: 0,
+              owned_by: 'xlaunch-gateway',
+              name: 'Fusion (panel of models answer in parallel, a judge synthesizes one answer)',
+              context_window: autoContextWindow,
+              context_length: autoContextWindow,
+              // Available whenever auto is — fusion needs at least one routable model.
+              available: autoContextWindow != null,
+              unavailable_reason: autoContextWindow != null ? null : 'no_models',
+            },
+          ]),
+      ...(hasAllowlist
+        ? claudeFamilyEntries.filter(a => isModelAllowedForAuth(auth, a.id))
+        : claudeFamilyEntries),
+      ...(hasAllowlist
+        ? []
+        : profileRows.map(p => ({
+            id: `auto:${p.name.toLowerCase()}`,
+            object: 'model',
+            created: 0,
+            owned_by: 'xlaunch-gateway',
+            name: `Auto: ${p.name} (named fallback chain)`,
+            context_window: p.max_ctx,
+            context_length: p.max_ctx,
+            available: p.usable === 1,
+            unavailable_reason: p.usable === 1 ? null : 'no_models',
+          }))),
+      ...catalogEntries.map(m => ({
         id: m.id,
         object: 'model',
         created: 0,
@@ -802,6 +854,7 @@ proxyRouter.post('/completions', async (req: Request, res: Response) => {
   }
 
   const { model: requestedModel, prompt, suffix, temperature, top_p, stream } = parsed.data;
+  if (!enforceModelAllowlist(auth, requestedModel, res)) return;
   const requestedModelLabel = requestedModel ?? 'auto';
   const max_tokens = parsed.data.max_tokens != null && parsed.data.max_tokens > 0
     ? parsed.data.max_tokens : 128;
@@ -1221,6 +1274,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
   }
 
   const { model: requestedModel, temperature, top_p, stream } = parsed.data;
+  if (!enforceModelAllowlist(auth, requestedModel, res)) return;
   const requestedModelLabel = requestedModel ?? 'auto';
   // Agent-tolerant knob normalization (#200): max_tokens <= 0 means "no
   // limit" in several clients → unset; tool_choice 'any' is OpenAI's

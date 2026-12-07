@@ -5,9 +5,10 @@ import type {
   ChatMessage,
   ChatToolDefinition,
 } from '@xlaunch-gateway/shared/types.js';
-import { getSetting, getUnifiedApiKey } from '../db/index.js';
+import { getSetting } from '../db/index.js';
 import { buildModelListing } from '../services/model-listing.js';
-import { extractApiToken, timingSafeStringEqual } from './proxy.js';
+import { checkSpendCap, resolveInferenceOrDashboardSession } from './proxy.js';
+import { isModelAllowedForAuth, prependSystemPrompt, type ResolvedAuth } from '../lib/system-prompt.js';
 import { runInboundChat, type InboundChatResult, type InboundChatWire } from '../lib/inbound-chat.js';
 
 export const ollamaRouter = Router();
@@ -34,28 +35,36 @@ export function isLoopback(req: Request): boolean {
   return !firstForwarded || isLoopbackAddress(firstForwarded);
 }
 
-function authorize(req: Request, res: Response): boolean {
+function authorize(req: Request, res: Response): ResolvedAuth | null {
   if ((req as Request & { urlTokenAuthenticated?: boolean }).urlTokenAuthenticated) {
-    return true;
+    return { kind: 'unified', systemPrompt: null };
   }
   const mode = getOllamaEmulationMode();
   if (mode === 'off') {
     res.status(404).json({ error: 'Ollama emulation is disabled' });
-    return false;
+    return null;
   }
   if (mode === 'open-loopback') {
-    if (isLoopback(req)) return true;
+    if (isLoopback(req)) return { kind: 'unified', systemPrompt: null };
     res.status(403).json({
       error: 'Ollama open-loopback mode only accepts connections from this machine',
     });
-    return false;
+    return null;
   }
-  const token = extractApiToken(req);
-  if (!token || !timingSafeStringEqual(token, getUnifiedApiKey())) {
+  const auth = resolveInferenceOrDashboardSession(req);
+  if (!auth) {
     res.status(401).json({ error: 'Invalid API key' });
-    return false;
+    return null;
   }
-  return true;
+  const cap = checkSpendCap(auth);
+  if (!cap.ok) {
+    if (cap.retryAfterSec !== undefined) {
+      res.setHeader('Retry-After', String(cap.retryAfterSec));
+    }
+    res.status(cap.status).json({ error: cap.message });
+    return null;
+  }
+  return auth;
 }
 
 // Ollama clients routinely configure `name:latest`; catalog ids carry no tag.
@@ -92,8 +101,11 @@ function ollamaModel(model: ReturnType<typeof buildModelListing>['models'][numbe
 }
 
 ollamaRouter.get('/api/tags', (req, res) => {
-  if (!authorize(req, res)) return;
+  const auth = authorize(req, res);
+  if (!auth) return;
   const { models } = buildModelListing();
+  const hasAllowlist = auth.kind === 'profile' && Boolean(auth.allowedModels && auth.allowedModels.length > 0);
+  const available = models.filter(model => model.available === 1 && (!hasAllowlist || isModelAllowedForAuth(auth, model.id)));
   // Ollama clients always pick an explicit model from this list, so advertise
   // `auto` and only models /api/chat will actually accept (see proxy.ts /v1/models).
   const auto = {
@@ -111,7 +123,7 @@ ollamaRouter.get('/api/tags', (req, res) => {
       quantization_level: 'remote',
     },
   };
-  res.json({ models: [auto, ...models.filter(model => model.available === 1).map(ollamaModel)] });
+  res.json({ models: [...(hasAllowlist ? [] : [auto]), ...available.map(ollamaModel)] });
 });
 
 ollamaRouter.get('/api/version', (req, res) => {
@@ -376,7 +388,8 @@ function ollamaWire(model: string): InboundChatWire {
 }
 
 ollamaRouter.post('/api/chat', (req, res) => {
-  if (!authorize(req, res)) return;
+  const auth = authorize(req, res);
+  if (!auth) return;
   const parsed = chatSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: `invalid request: ${parsed.error.message}` });
@@ -384,6 +397,11 @@ ollamaRouter.post('/api/chat', (req, res) => {
   }
   const body = parsed.data;
   const model = normalizeOllamaModel(body.model);
+  if (body.messages.length > 0 && !isModelAllowedForAuth(auth, model)) {
+    const keyName = auth.kind === 'profile' ? auth.name : 'key';
+    res.status(403).json({ error: `Model "${model}" is not permitted by key "${keyName}" allowlist.` });
+    return;
+  }
   if (body.messages.length === 0) {
     // Model load/unload probe: real Ollama answers immediately without
     // generating. Never burn upstream quota on it.
@@ -402,7 +420,7 @@ ollamaRouter.post('/api/chat', (req, res) => {
   const sessionId = Array.isArray(rawSession) ? rawSession[0] : rawSession;
   void runInboundChat(req, res, {
     model,
-    messages: ollamaMessages(body.messages),
+    messages: prependSystemPrompt(ollamaMessages(body.messages), auth.systemPrompt),
     stream: body.stream !== false,
     maxTokens: typeof options?.num_predict === 'number' ? options.num_predict : undefined,
     temperature: typeof options?.temperature === 'number' ? options.temperature : undefined,
@@ -491,7 +509,8 @@ function generateWire(model: string): InboundChatWire {
 }
 
 ollamaRouter.post('/api/generate', (req, res) => {
-  if (!authorize(req, res)) return;
+  const auth = authorize(req, res);
+  if (!auth) return;
   const parsed = generateSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: `invalid request: ${parsed.error.message}` });
@@ -499,6 +518,11 @@ ollamaRouter.post('/api/generate', (req, res) => {
   }
   const body = parsed.data;
   const model = normalizeOllamaModel(body.model);
+  if ((body.prompt || body.suffix) && !isModelAllowedForAuth(auth, model)) {
+    const keyName = auth.kind === 'profile' ? auth.name : 'key';
+    res.status(403).json({ error: `Model "${model}" is not permitted by key "${keyName}" allowlist.` });
+    return;
+  }
   if (!body.prompt && !body.suffix) {
     // Model load/unload probe; real Ollama answers without generating.
     const unload = (body as { keep_alive?: unknown }).keep_alive === 0;
@@ -522,7 +546,7 @@ ollamaRouter.post('/api/generate', (req, res) => {
   });
   void runInboundChat(req, res, {
     model,
-    messages,
+    messages: prependSystemPrompt(messages, auth.systemPrompt),
     stream: body.stream !== false,
     maxTokens: typeof options?.num_predict === 'number' ? options.num_predict : undefined,
     temperature: typeof options?.temperature === 'number' ? options.temperature : undefined,

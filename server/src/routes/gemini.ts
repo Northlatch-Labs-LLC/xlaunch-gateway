@@ -1,9 +1,9 @@
 import { Router } from 'express';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
-import { getUnifiedApiKey } from '../db/index.js';
 import { buildModelListing, type NormalizedModel } from '../services/model-listing.js';
-import { extractApiToken, timingSafeStringEqual } from './proxy.js';
+import { checkSpendCap, extractApiToken } from './proxy.js';
+import { isModelAllowedForAuth, prependSystemPrompt, resolveAuth, type ResolvedAuth } from '../lib/system-prompt.js';
 import { runInboundChat, type InboundChatWire } from '../lib/inbound-chat.js';
 import {
   effortFromGeminiThinking,
@@ -44,7 +44,7 @@ function sendError(res: Response, status: number, message: string, code = 'INVAL
   });
 }
 
-function authenticate(req: Request, res: Response): boolean {
+function authenticate(req: Request, res: Response): ResolvedAuth | null {
   const queryKey = typeof req.query.key === 'string' ? req.query.key.trim() : '';
   if (queryKey) {
     // Query credentials are a Gemini compatibility escape hatch and are
@@ -52,12 +52,21 @@ function authenticate(req: Request, res: Response): boolean {
     // shell history, reverse-proxy logs, and referrer telemetry.
     console.warn('[Gemini] API key supplied in ?key=; prefer x-goog-api-key to avoid URL leakage');
   }
-  const token = extractApiToken(req) ?? queryKey;
-  if (!token || !timingSafeStringEqual(token, getUnifiedApiKey())) {
+  const token = extractApiToken(req) ?? (queryKey || undefined);
+  const auth = resolveAuth(token);
+  if (!auth) {
     sendError(res, 401, 'Invalid API key', 'UNAUTHENTICATED');
-    return false;
+    return null;
   }
-  return true;
+  const cap = checkSpendCap(auth);
+  if (!cap.ok) {
+    if (cap.retryAfterSec !== undefined) {
+      res.setHeader('Retry-After', String(cap.retryAfterSec));
+    }
+    sendError(res, cap.status, cap.message, cap.status === 429 ? 'RESOURCE_EXHAUSTED' : 'PERMISSION_DENIED');
+    return null;
+  }
+  return auth;
 }
 
 function modelShape(model: NormalizedModel | null, autoContextWindow: number | null, id = 'auto') {
@@ -78,23 +87,31 @@ function modelShape(model: NormalizedModel | null, autoContextWindow: number | n
 }
 
 geminiRouter.get('/models', (req, res) => {
-  if (!authenticate(req, res)) return;
+  const auth = authenticate(req, res);
+  if (!auth) return;
   const { models, autoContextWindow } = buildModelListing();
   const availableOnly = String(req.query.available ?? '').toLowerCase();
   const listed = ['1', 'true', 'yes'].includes(availableOnly)
     ? models.filter(model => model.available === 1)
     : models;
+  const hasAllowlist = auth.kind === 'profile' && Boolean(auth.allowedModels && auth.allowedModels.length > 0);
+  const filtered = hasAllowlist ? listed.filter(model => isModelAllowedForAuth(auth, model.id)) : listed;
   res.json({
     models: [
-      modelShape(null, autoContextWindow),
-      ...listed.map(model => modelShape(model, autoContextWindow)),
+      ...(hasAllowlist ? [] : [modelShape(null, autoContextWindow)]),
+      ...filtered.map(model => modelShape(model, autoContextWindow)),
     ],
   });
 });
 
 geminiRouter.get(/^\/models\/(.+)$/, (req, res) => {
-  if (!authenticate(req, res)) return;
+  const auth = authenticate(req, res);
+  if (!auth) return;
   const requested = decodeURIComponent(req.params[0]).replace(/^models\//, '');
+  if (!isModelAllowedForAuth(auth, requested)) {
+    sendError(res, 403, `Model '${requested}' is not permitted by this key's allowlist`, 'PERMISSION_DENIED');
+    return;
+  }
   const { models, autoContextWindow } = buildModelListing();
   if (requested === 'auto') {
     res.json(modelShape(null, autoContextWindow));
@@ -185,7 +202,8 @@ function streamWire(altSse: boolean): InboundChatWire {
 }
 
 async function handleGenerate(req: Request, res: Response, stream: boolean): Promise<void> {
-  if (!authenticate(req, res)) return;
+  const auth = authenticate(req, res);
+  if (!auth) return;
   const body = parseGenerateBody(req, res);
   if (!body) return;
   const generation = body.generationConfig;
@@ -193,12 +211,18 @@ async function handleGenerate(req: Request, res: Response, stream: boolean): Pro
     req,
     stream ? ':streamGenerateContent' : ':generateContent',
   );
+  const resolvedModel = resolveGeminiModel(model);
+  if (!isModelAllowedForAuth(auth, model) && !isModelAllowedForAuth(auth, resolvedModel)) {
+    const keyName = auth.kind === 'profile' ? auth.name : 'key';
+    sendError(res, 403, `Model "${model}" is not permitted by key "${keyName}" allowlist.`, 'PERMISSION_DENIED');
+    return;
+  }
   const rawSession = req.headers['x-goog-request-id'] ?? req.headers['x-session-id'];
   const sessionId = Array.isArray(rawSession) ? rawSession[0] : rawSession;
   const tools = geminiToolsToChatTools(body.tools);
   await runInboundChat(req, res, {
-    model: resolveGeminiModel(model),
-    messages: geminiContentsToMessages(body),
+    model: resolvedModel,
+    messages: prependSystemPrompt(geminiContentsToMessages(body), auth.systemPrompt),
     stream,
     // Gemini CLI never sends maxOutputTokens; the shared 1024-token default
     // would truncate every response, so match Gemini's own model default.

@@ -20,6 +20,7 @@ import { repairToolArguments, toolSchemaMap } from '../lib/tool-args.js';
 import { invalidToolArgumentsError, invalidToolCallReasons, isToolArgumentValidationEnabled } from '../lib/tool-validate.js';
 import { rescueInlineToolCalls, startsWithDialectMarker, couldBecomeDialectMarker, containsDialectMarker } from '../lib/tool-call-rescue.js';
 import {
+  enforceModelAllowlist,
   enforceSpendCap,
   resolveInferenceOrDashboardSession,
   getRequestGroupId,
@@ -538,6 +539,7 @@ responsesRouter.post('/responses', async (req: Request, res: Response) => {
   }
 
   const reqData = parsed.data;
+  if (!enforceModelAllowlist(auth, reqData.model, res)) return;
 
   // Computer use can't survive the chat-completions translation either (no
   // computer tool, no screenshot context). Fail clearly instead of silently

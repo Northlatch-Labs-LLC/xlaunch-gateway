@@ -7,7 +7,9 @@ import {
   CheckCircle2,
   Coins,
   Copy,
+  Download,
   ExternalLink,
+  FileText,
   FlaskConical,
   KeyRound,
   LogOut,
@@ -593,6 +595,54 @@ function SignedIn({ onSignedOut }: { onSignedOut: () => void }) {
   const parsedAmount = Number(amountInput)
   const validAmount = Number.isFinite(parsedAmount) && parsedAmount >= (np?.minUsd ?? 5) && parsedAmount <= (np?.maxUsd ?? 10000)
 
+  const basePrefix = import.meta.env.BASE_URL.replace(/\/$/, '')
+  const downloadLedgerCsv = async () => {
+    const token = getCustomerToken()
+    if (!token) return
+    try {
+      const response = await fetch(`${basePrefix}/customer-api/ledger.csv`, {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      if (!response.ok) throw new Error('Export failed')
+      const blob = await response.blob()
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `xlaunch-ledger-${new Date().toISOString().slice(0, 10)}.csv`
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      URL.revokeObjectURL(url)
+    } catch {
+      toast.error(t('portal.errorUnexpected'))
+    }
+  }
+  const openInvoiceReceipt = async (orderId: string) => {
+    const token = getCustomerToken()
+    if (!token) return
+    try {
+      const response = await fetch(`${basePrefix}/customer-api/invoices/${encodeURIComponent(orderId)}/receipt?format=html`, {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      if (!response.ok) throw new Error('Receipt unavailable')
+      const html = await response.text()
+      const blob = new Blob([html], { type: 'text/html;charset=utf-8' })
+      const url = URL.createObjectURL(blob)
+      const w = window.open(url, '_blank', 'noopener,noreferrer')
+      if (!w) {
+        const a = document.createElement('a')
+        a.href = url
+        a.download = `xlaunch-receipt-${orderId}.html`
+        document.body.appendChild(a)
+        a.click()
+        a.remove()
+      }
+      setTimeout(() => URL.revokeObjectURL(url), 10_000)
+    } catch {
+      toast.error(t('portal.errorUnexpected'))
+    }
+  }
+
   const originBase = typeof window !== 'undefined' ? window.location.origin : 'https://gateway.xlaunch.work'
   const quickstartCurl = newKey
     ? `curl ${originBase}/v1/chat/completions \\\n  -H "Authorization: Bearer ${newKey}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"auto","messages":[{"role":"user","content":"Hello"}]}'`
@@ -827,6 +877,17 @@ function SignedIn({ onSignedOut }: { onSignedOut: () => void }) {
                                 <ExternalLink className="size-3" aria-hidden="true" />
                               </a>
                             )}
+                            {inv.status === 'finished' && (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="xs"
+                                onClick={() => void openInvoiceReceipt(inv.orderId)}
+                              >
+                                <FileText className="size-3" aria-hidden="true" />
+                                Receipt
+                              </Button>
+                            )}
                             {inv.status !== 'finished' && inv.sandbox && np?.sandbox && (
                               <Button
                                 type="button"
@@ -1051,14 +1112,25 @@ function SignedIn({ onSignedOut }: { onSignedOut: () => void }) {
           badge={
             ledger?.entries.length
               ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="xs"
-                  onClick={() => setLedgerCollapsed(prev => !prev)}
-                >
-                  {ledgerCollapsed ? t('portal.showSection') : t('portal.hideSection')}
-                </Button>
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    onClick={() => void downloadLedgerCsv()}
+                  >
+                    <Download className="size-3" aria-hidden="true" />
+                    Export CSV
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    onClick={() => setLedgerCollapsed(prev => !prev)}
+                  >
+                    {ledgerCollapsed ? t('portal.showSection') : t('portal.hideSection')}
+                  </Button>
+                </div>
               )
               : undefined
           }
