@@ -186,21 +186,32 @@ billingAdminRouter.post('/customers/:id/adjust', (req: Request, res: Response) =
 
 billingAdminRouter.patch('/customers/:id', (req: Request, res: Response) => {
   const id = Number(req.params.id);
-  const disabled = z.object({ disabled: z.boolean() }).safeParse(req.body);
-  if (!Number.isInteger(id) || !disabled.success) {
+  // `disabled` keeps its original meaning. The account cap is the Team shared
+  // budget: accountTokenCap (tokens per accountCapPeriod, summed across every
+  // key the customer owns) or null to remove it.
+  const patch = z.object({
+    disabled: z.boolean().optional(),
+    accountTokenCap: z.number().int().positive().nullable().optional(),
+    accountCapPeriod: z.enum(['hour', 'day', 'month', 'total']).optional(),
+  }).safeParse(req.body);
+  if (!Number.isInteger(id) || !patch.success || Object.keys(patch.data).length === 0) {
     res.status(400).json({ error: { message: 'Invalid customer update' } });
     return;
   }
   const db = getDb();
-  const info = db.prepare('UPDATE customers SET disabled = ? WHERE id = ?')
-    .run(disabled.data.disabled ? 1 : 0, id);
+  const sets: string[] = [];
+  const vals: unknown[] = [];
+  if (patch.data.disabled !== undefined) { sets.push('disabled = ?'); vals.push(patch.data.disabled ? 1 : 0); }
+  if (patch.data.accountTokenCap !== undefined) { sets.push('account_token_cap = ?'); vals.push(patch.data.accountTokenCap); }
+  if (patch.data.accountCapPeriod !== undefined) { sets.push('account_cap_period = ?'); vals.push(patch.data.accountCapPeriod); }
+  const info = db.prepare(`UPDATE customers SET ${sets.join(', ')} WHERE id = ?`).run(...vals, id);
   if (info.changes === 0) {
     res.status(404).json({ error: { message: 'Customer not found' } });
     return;
   }
   // Disabling must also end the sessions already issued, otherwise a signed-in
   // customer keeps their portal access until the token expires.
-  if (disabled.data.disabled) db.prepare('DELETE FROM customer_sessions WHERE customer_id = ?').run(id);
+  if (patch.data.disabled) db.prepare('DELETE FROM customer_sessions WHERE customer_id = ?').run(id);
   res.json({ success: true });
 });
 
