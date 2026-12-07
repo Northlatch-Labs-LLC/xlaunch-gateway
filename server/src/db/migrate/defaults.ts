@@ -41,6 +41,8 @@ import * as emailVerification from '../migrations/20261001_000001_email_verifica
 import * as walletChallenges from '../migrations/20261205_000001_wallet_challenges.js';
 import * as harnessAccessIds from '../migrations/20261205_000002_harness_access_ids.js';
 import * as nowpaymentsInvoices from '../migrations/20261205_000010_nowpayments_invoices.js';
+import * as routeEconomics from '../migrations/20261207_000001_route_economics.js';
+import * as accountSpendCap from '../migrations/20261207_000002_account_spend_cap.js';
 
 export interface MigrationModule {
   up(db: Db): void;
@@ -94,6 +96,8 @@ export const EMAIL_VERIFICATION_FILENAME = '20261001_000001_email_verification.t
 export const WALLET_CHALLENGES_FILENAME = '20261205_000001_wallet_challenges.ts';
 export const HARNESS_ACCESS_IDS_FILENAME = '20261205_000002_harness_access_ids.ts';
 export const NOWPAYMENTS_INVOICES_FILENAME = '20261205_000010_nowpayments_invoices.ts';
+export const ROUTE_ECONOMICS_FILENAME = '20261207_000001_route_economics.ts';
+export const ACCOUNT_SPEND_CAP_FILENAME = '20261207_000002_account_spend_cap.ts';
 
 export const DEFAULT_MIGRATIONS: readonly DefaultMigration[] = [
   { filename: LEGACY_BASELINE_FILENAME, module: legacyBaseline },
@@ -138,4 +142,6 @@ export const DEFAULT_MIGRATIONS: readonly DefaultMigration[] = [
   { filename: WALLET_CHALLENGES_FILENAME, module: walletChallenges },
   { filename: HARNESS_ACCESS_IDS_FILENAME, module: harnessAccessIds },
   { filename: NOWPAYMENTS_INVOICES_FILENAME, module: nowpaymentsInvoices },
+  { filename: ROUTE_ECONOMICS_FILENAME, module: routeEconomics },
+  { filename: ACCOUNT_SPEND_CAP_FILENAME, module: accountSpendCap },
 ];

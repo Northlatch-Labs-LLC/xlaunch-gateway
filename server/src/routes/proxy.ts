@@ -7,7 +7,7 @@ import { type RouteResult, type ResolvedChain, type ChainRow, routeRequest, reso
 import { getDb } from '../db/index.js';
 import { resolveAuth, prependSystemPrompt, type ResolvedAuth } from '../lib/system-prompt.js';
 import { validateSession } from '../services/auth.js';
-import { exceededCap, type CapStatus } from '../services/client-profile-quota.js';
+import { exceededCap, exceededAccountCapForProfile, type CapStatus } from '../services/client-profile-quota.js';
 import { outOfCredit } from '../services/billing.js';
 import { contentToString, messageHasImage, normalizeOutboundContent, sanitizeResponse, truncateMessagesForGithub } from '../lib/content.js';
 import { resolveTaskType } from '../lib/task-type.js';
@@ -106,6 +106,22 @@ export function enforceSpendCap(auth: ResolvedAuth, res: Response): boolean {
         message: `Account balance exhausted for "${auth.name}". Add credit to continue.`,
         type: 'insufficient_quota',
         code: 'account_balance_exhausted',
+      },
+    });
+    return false;
+  }
+  // The account cap bounds every key the customer owns together (the Team
+  // shared budget). Checked after credit and before the per-key cap so a team
+  // that spent its shared allowance is told that, not blamed on one key.
+  const account = exceededAccountCapForProfile(auth.profileId);
+  if (account) {
+    const window = account.period === 'total' ? 'total' : `this ${account.period}`;
+    res.setHeader('Retry-After', account.period === 'day' ? '3600' : '86400');
+    res.status(429).json({
+      error: {
+        message: `Account token cap reached: ${String(account.used)} of ${String(account.cap)} tokens used ${window} across all keys.`,
+        type: 'insufficient_quota',
+        code: 'account_cap_reached',
       },
     });
     return false;

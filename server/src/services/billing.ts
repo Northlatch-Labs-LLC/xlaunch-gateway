@@ -256,11 +256,14 @@ export function outOfCredit(profileId: number): { customerId: number; balanceMic
  * @param inputTokens - prompt tokens billed.
  * @param outputTokens - completion tokens billed.
  */
-export function chargeUsage(profileId: number, inputTokens: number, outputTokens: number): void {
+export function chargeUsage(profileId: number, inputTokens: number, outputTokens: number, chargedMicros?: number): void {
   if (!billingEnabled()) return;
   const customerId = customerForProfile(profileId);
   if (customerId === undefined) return;
-  const cost = priceRequest(inputTokens, outputTokens);
+  // The request log prices the route (per-model when listed, flat otherwise)
+  // and records the figure on the request row; the ledger debit must be that
+  // same number. Callers without a pre-priced figure fall back to the flat rate.
+  const cost = chargedMicros ?? priceRequest(inputTokens, outputTokens);
   if (cost === 0) return;
   postLedger(customerId, {
     kind: 'debit',

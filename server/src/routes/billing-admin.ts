@@ -24,6 +24,7 @@ import {
   usdPerMillionTokens,
   USD,
 } from '../services/billing.js';
+import { pricingMode, pricingMarkup, setPricingMode, setPricingMarkup, seedModelPricingFromUpstream } from '../services/pricing.js';
 import { paymentConfig, pollPayments, setPaymentConfig } from '../services/payment-watcher.js';
 import { nowpaymentsConfig, setNowPaymentsConfig } from '../services/nowpayments.js';
 
@@ -33,6 +34,8 @@ const settingsSchema = z.object({
   billingEnabled: z.boolean().optional(),
   usdPerMillionTokens: z.number().nonnegative().max(10_000).optional(),
   starterCreditUsd: z.number().nonnegative().max(1_000).optional(),
+  pricingMode: z.enum(['flat', 'markup']).optional(),
+  pricingMarkup: z.number().positive().max(20).optional(),
   suiUsdRate: z.number().nonnegative().max(1_000_000).optional(),
   paymentsEnabled: z.boolean().optional(),
   suiTreasury: z.string().trim().max(120).optional(),
@@ -68,6 +71,8 @@ function currentSettings() {
     billingEnabled: billingEnabled(),
     usdPerMillionTokens: usdPerMillionTokens(),
     starterCreditUsd: starterCreditUsd(),
+    pricingMode: pricingMode(),
+    pricingMarkup: pricingMarkup(),
     suiUsdRate: suiUsdRate(),
     paymentsEnabled: payments.enabled,
     suiTreasury: payments.suiTreasury,
@@ -101,6 +106,8 @@ billingAdminRouter.put('/settings', (req: Request, res: Response) => {
   if (patch.billingEnabled !== undefined) setBillingEnabled(patch.billingEnabled);
   if (patch.usdPerMillionTokens !== undefined) setUsdPerMillionTokens(patch.usdPerMillionTokens);
   if (patch.starterCreditUsd !== undefined) setStarterCreditUsd(patch.starterCreditUsd);
+  if (patch.pricingMode !== undefined) setPricingMode(patch.pricingMode);
+  if (patch.pricingMarkup !== undefined) setPricingMarkup(patch.pricingMarkup);
   if (patch.suiUsdRate !== undefined) setSuiUsdRate(patch.suiUsdRate);
   setPaymentConfig({
     ...patch.paymentsEnabled === undefined ? {} : { enabled: patch.paymentsEnabled },
@@ -179,21 +186,32 @@ billingAdminRouter.post('/customers/:id/adjust', (req: Request, res: Response) =
 
 billingAdminRouter.patch('/customers/:id', (req: Request, res: Response) => {
   const id = Number(req.params.id);
-  const disabled = z.object({ disabled: z.boolean() }).safeParse(req.body);
-  if (!Number.isInteger(id) || !disabled.success) {
+  // `disabled` keeps its original meaning. The account cap is the Team shared
+  // budget: accountTokenCap (tokens per accountCapPeriod, summed across every
+  // key the customer owns) or null to remove it.
+  const patch = z.object({
+    disabled: z.boolean().optional(),
+    accountTokenCap: z.number().int().positive().nullable().optional(),
+    accountCapPeriod: z.enum(['hour', 'day', 'month', 'total']).optional(),
+  }).safeParse(req.body);
+  if (!Number.isInteger(id) || !patch.success || Object.keys(patch.data).length === 0) {
     res.status(400).json({ error: { message: 'Invalid customer update' } });
     return;
   }
   const db = getDb();
-  const info = db.prepare('UPDATE customers SET disabled = ? WHERE id = ?')
-    .run(disabled.data.disabled ? 1 : 0, id);
+  const sets: string[] = [];
+  const vals: unknown[] = [];
+  if (patch.data.disabled !== undefined) { sets.push('disabled = ?'); vals.push(patch.data.disabled ? 1 : 0); }
+  if (patch.data.accountTokenCap !== undefined) { sets.push('account_token_cap = ?'); vals.push(patch.data.accountTokenCap); }
+  if (patch.data.accountCapPeriod !== undefined) { sets.push('account_cap_period = ?'); vals.push(patch.data.accountCapPeriod); }
+  const info = db.prepare(`UPDATE customers SET ${sets.join(', ')} WHERE id = ?`).run(...vals, id);
   if (info.changes === 0) {
     res.status(404).json({ error: { message: 'Customer not found' } });
     return;
   }
   // Disabling must also end the sessions already issued, otherwise a signed-in
   // customer keeps their portal access until the token expires.
-  if (disabled.data.disabled) db.prepare('DELETE FROM customer_sessions WHERE customer_id = ?').run(id);
+  if (patch.data.disabled) db.prepare('DELETE FROM customer_sessions WHERE customer_id = ?').run(id);
   res.json({ success: true });
 });
 
@@ -226,6 +244,22 @@ billingAdminRouter.delete('/customers/:id', (req: Request, res: Response) => {
     return;
   }
   res.json({ success: true });
+});
+
+/**
+ * Fill per-model charge rates from the upstream snapshot (upstream x markup)
+ * for every model not yet listed. Idempotent; hand-set rates are kept.
+ * Body: { "markup": 1.4 }  (optional; defaults to the configured markup).
+ */
+billingAdminRouter.post('/pricing/seed', (req: Request, res: Response) => {
+  const parsed = z.object({ markup: z.number().positive().max(20).optional() }).safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: 'invalid_body', details: parsed.error.flatten() });
+    return;
+  }
+  const markup = parsed.data.markup ?? pricingMarkup();
+  const seeded = seedModelPricingFromUpstream(markup);
+  res.json({ seeded, markup });
 });
 
 billingAdminRouter.get('/payments', (_req: Request, res: Response) => {
