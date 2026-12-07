@@ -46,6 +46,7 @@ const EMAIL_VERIFICATION_FILENAME = '20261001_000001_email_verification.ts';
 const WALLET_CHALLENGES_FILENAME = '20261205_000001_wallet_challenges.ts';
 const HARNESS_ACCESS_IDS_FILENAME = '20261205_000002_harness_access_ids.ts';
 const NOWPAYMENTS_INVOICES_FILENAME = '20261205_000010_nowpayments_invoices.ts';
+const ROUTE_ECONOMICS_FILENAME = '20261207_000001_route_economics.ts';
 
 interface SchemaRow {
   type: string;
@@ -138,6 +139,7 @@ describe('migration round trip', () => {
         WALLET_CHALLENGES_FILENAME,
         HARNESS_ACCESS_IDS_FILENAME,
         NOWPAYMENTS_INVOICES_FILENAME,
+        ROUTE_ECONOMICS_FILENAME,
       ]);
     } finally {
       db.close();

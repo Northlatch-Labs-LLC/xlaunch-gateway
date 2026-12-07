@@ -2,6 +2,7 @@ import { getDb } from '../db/index.js';
 import { pruneRequestAnalytics } from '../services/request-retention.js';
 import { getClientContext } from './client-context.js';
 import { recordProfileUsage } from '../services/client-profile-quota.js';
+import { priceRoute } from '../services/pricing.js';
 import { chargeUsage } from '../services/billing.js';
 import { noteRequestRowId, type RequestTrace } from './attempt-trace.js';
 
@@ -86,6 +87,12 @@ export function logRequest(
       // per-attempt batch is keyed to. No-op outside a fallback-loop run.
       if (insert.lastInsertRowid != null) noteRequestRowId(insert.lastInsertRowid);
 
+      // Route economics live on the row: what this request charged and what the
+      // provider charged us, so margin is a GROUP BY, never a reconstruction.
+      const economics = priceRoute(platform, modelId, { inputTokens, outputTokens });
+      db.prepare('UPDATE requests SET usd_micros_charged = ?, usd_micros_cost = ? WHERE id = ?')
+        .run(economics.chargedMicros, economics.costMicros, insert.lastInsertRowid);
+
       const createdAt = db.prepare(`SELECT created_at FROM requests WHERE id = ?`).get(insert.lastInsertRowid) as { created_at: string } | undefined;
       const hour = hourKey(createdAt?.created_at ?? new Date().toISOString().slice(0, 19).replace('T', ' '));
       const isSuccess = status === 'success' ? 1 : 0;
@@ -106,7 +113,7 @@ export function logRequest(
       // that burned tokens before erroring still spent the operator's credit.
       if (client.profileId !== null) {
         recordProfileUsage(db, client.profileId, inputTokens, outputTokens);
-        chargeUsage(client.profileId, inputTokens, outputTokens);
+        chargeUsage(client.profileId, inputTokens, outputTokens, economics.chargedMicros);
       }
 
       incrementSetting(db, 'total_requests', 1);
