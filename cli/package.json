@@ -63,7 +63,7 @@
   },
   "devDependencies": {
     "@types/node": "^24.12.2",
-    "typescript": "~6.0.2",
+    "typescript": "~7.0.2",
     "vitest": "^4.1.12",
     "@eslint/js": "^9.39.4",
     "eslint": "^9.39.4",
