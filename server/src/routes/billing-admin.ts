@@ -24,6 +24,7 @@ import {
   usdPerMillionTokens,
   USD,
 } from '../services/billing.js';
+import { pricingMode, pricingMarkup, setPricingMode, setPricingMarkup, seedModelPricingFromUpstream } from '../services/pricing.js';
 import { paymentConfig, pollPayments, setPaymentConfig } from '../services/payment-watcher.js';
 import { nowpaymentsConfig, setNowPaymentsConfig } from '../services/nowpayments.js';
 
@@ -33,6 +34,8 @@ const settingsSchema = z.object({
   billingEnabled: z.boolean().optional(),
   usdPerMillionTokens: z.number().nonnegative().max(10_000).optional(),
   starterCreditUsd: z.number().nonnegative().max(1_000).optional(),
+  pricingMode: z.enum(['flat', 'markup']).optional(),
+  pricingMarkup: z.number().positive().max(20).optional(),
   suiUsdRate: z.number().nonnegative().max(1_000_000).optional(),
   paymentsEnabled: z.boolean().optional(),
   suiTreasury: z.string().trim().max(120).optional(),
@@ -68,6 +71,8 @@ function currentSettings() {
     billingEnabled: billingEnabled(),
     usdPerMillionTokens: usdPerMillionTokens(),
     starterCreditUsd: starterCreditUsd(),
+    pricingMode: pricingMode(),
+    pricingMarkup: pricingMarkup(),
     suiUsdRate: suiUsdRate(),
     paymentsEnabled: payments.enabled,
     suiTreasury: payments.suiTreasury,
@@ -101,6 +106,8 @@ billingAdminRouter.put('/settings', (req: Request, res: Response) => {
   if (patch.billingEnabled !== undefined) setBillingEnabled(patch.billingEnabled);
   if (patch.usdPerMillionTokens !== undefined) setUsdPerMillionTokens(patch.usdPerMillionTokens);
   if (patch.starterCreditUsd !== undefined) setStarterCreditUsd(patch.starterCreditUsd);
+  if (patch.pricingMode !== undefined) setPricingMode(patch.pricingMode);
+  if (patch.pricingMarkup !== undefined) setPricingMarkup(patch.pricingMarkup);
   if (patch.suiUsdRate !== undefined) setSuiUsdRate(patch.suiUsdRate);
   setPaymentConfig({
     ...patch.paymentsEnabled === undefined ? {} : { enabled: patch.paymentsEnabled },
@@ -226,6 +233,22 @@ billingAdminRouter.delete('/customers/:id', (req: Request, res: Response) => {
     return;
   }
   res.json({ success: true });
+});
+
+/**
+ * Fill per-model charge rates from the upstream snapshot (upstream x markup)
+ * for every model not yet listed. Idempotent; hand-set rates are kept.
+ * Body: { "markup": 1.4 }  (optional; defaults to the configured markup).
+ */
+billingAdminRouter.post('/pricing/seed', (req: Request, res: Response) => {
+  const parsed = z.object({ markup: z.number().positive().max(20).optional() }).safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: 'invalid_body', details: parsed.error.flatten() });
+    return;
+  }
+  const markup = parsed.data.markup ?? pricingMarkup();
+  const seeded = seedModelPricingFromUpstream(markup);
+  res.json({ seeded, markup });
 });
 
 billingAdminRouter.get('/payments', (_req: Request, res: Response) => {

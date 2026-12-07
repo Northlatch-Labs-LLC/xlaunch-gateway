@@ -66,3 +66,35 @@ describe('priceRoute', () => {
     expect(e.perModel).toBe(false);
   });
 });
+
+describe('pricing mode', () => {
+  it('markup mode bills an UNLISTED model at upstream x markup instead of the flat rate', async () => {
+    const { setPricingMode, setPricingMarkup } = await import('../../services/pricing.js');
+    seedModel('anthropic', 'claude-sonnet-4-5', 3, 15);
+    setPricingMarkup(1.4);
+    setPricingMode('flat');
+    const flat = priceRoute('anthropic', 'claude-sonnet-4-5', { inputTokens: M, outputTokens: 0 });
+    expect(flat.chargedMicros).toBe(2 * USD); // $2 flat, below the $3 upstream
+    setPricingMode('markup');
+    const m = priceRoute('anthropic', 'claude-sonnet-4-5', { inputTokens: M, outputTokens: 0 });
+    expect(m.perModel).toBe(true);
+    expect(m.chargedMicros).toBe(Math.round(3 * 1.4 * USD)); // $4.20
+    expect(m.chargedMicros - m.costMicros).toBeGreaterThan(0);
+  });
+
+  it('seedModelPricingFromUpstream fills unlisted models, keeps hand-set rates, and is idempotent', async () => {
+    const { setModelPricing: set, seedModelPricingFromUpstream } = await import('../../services/pricing.js');
+    seedModel('groq', 'a', 0.1, 0.2);
+    seedModel('groq', 'b', 0.5, 1.0);
+    set('groq', 'b', 9, 9); // operator hand-set: must survive
+    // The in-memory DB carries the real snapshot's models, so seed once to a
+    // known full state, then prove the invariants relative to that.
+    const first = seedModelPricingFromUpstream(2);
+    expect(first).toBeGreaterThan(0);
+    expect(seedModelPricingFromUpstream(2)).toBe(0); // idempotent: nothing left unlisted
+    const rows = getDb().prepare('SELECT COUNT(*) AS n FROM model_pricing').get() as { n: number };
+    expect(rows.n).toBe(first + 1); // + the hand-set 'b'
+    expect(priceRoute('groq', 'a', { inputTokens: M, outputTokens: 0 }).chargedMicros).toBe(200_000);
+    expect(priceRoute('groq', 'b', { inputTokens: M, outputTokens: 0 }).chargedMicros).toBe(9 * USD);
+  });
+});

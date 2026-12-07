@@ -1,4 +1,4 @@
-import { getDb } from '../db/index.js';
+import { getDb, getSetting, setSetting } from '../db/index.js';
 import { FALLBACK_INPUT_PER_M, FALLBACK_OUTPUT_PER_M } from '../db/model-pricing.js';
 import { USD, usdPerMillionTokens } from './billing.js';
 
@@ -72,8 +72,9 @@ function upstreamRow(platform: string, modelId: string): UpstreamRow | undefined
 export function priceRoute(platform: string, modelId: string, tokens: PricedTokens): RouteEconomics {
   const row = chargeRow(platform, modelId)
   let chargedMicros: number
-  let perModel = true
+  let perModel: boolean
   if (row !== undefined) {
+    perModel = true
     const cached = Math.max(0, tokens.cachedInputTokens ?? 0)
     const billableInput = Math.max(0, tokens.inputTokens - cached)
     chargedMicros = microsFor(billableInput, row.input_usd_per_million)
@@ -90,6 +91,18 @@ export function priceRoute(platform: string, modelId: string, tokens: PricedToke
   const inRate = Math.round((up?.paid_input_per_m ?? FALLBACK_INPUT_PER_M) * USD)
   const outRate = Math.round((up?.paid_output_per_m ?? FALLBACK_OUTPUT_PER_M) * USD)
   const costMicros = microsFor(Math.max(0, tokens.inputTokens), inRate) + microsFor(Math.max(0, tokens.outputTokens), outRate)
+
+  // No explicit row: in markup mode an unlisted model with a known upstream
+  // price still bills upstream x markup, so a frontier model is never sold at
+  // the flat rate by omission. Flat mode keeps the legacy rate unchanged.
+  if (row === undefined && pricingMode() === 'markup' && up?.paid_input_per_m != null && up.paid_input_per_m > 0) {
+    const markup = pricingMarkup()
+    const cached = Math.max(0, tokens.cachedInputTokens ?? 0)
+    chargedMicros = microsFor(Math.max(0, tokens.inputTokens) - cached, Math.round(up.paid_input_per_m! * markup * USD))
+      + microsFor(Math.max(0, tokens.outputTokens), Math.round((up.paid_output_per_m ?? 0) * markup * USD))
+      + microsFor(cached, Math.round(up.paid_input_per_m! * markup * USD * 0.1))
+    perModel = true
+  }
 
   return { chargedMicros, costMicros, perModel }
 }
@@ -110,4 +123,60 @@ export function setModelPricing(platform: string, modelId: string, inputPerM: nu
       note = excluded.note,
       updated_at = excluded.updated_at
   `).run(platform, modelId, Math.round(inputPerM * USD), Math.round(outputPerM * USD), Math.round(cachedPerM * USD), note ?? null)
+}
+
+/* ---------- pricing mode: flat (legacy) or markup-over-upstream ---------- */
+
+const MODE_KEY = 'pricing_mode'
+const MARKUP_KEY = 'pricing_markup'
+export const DEFAULT_MARKUP = 1.4
+
+/** 'flat' bills the legacy operator rate; 'markup' bills upstream cost x markup per model. */
+export type PricingMode = 'flat' | 'markup'
+
+export function pricingMode(): PricingMode {
+  const v = getSetting(MODE_KEY)
+  return v === 'markup' ? 'markup' : 'flat'
+}
+
+export function setPricingMode(mode: PricingMode): void {
+  setSetting(MODE_KEY, mode)
+}
+
+/** Markup over upstream cost, e.g. 1.4 = 40% gross margin before retries and fees. */
+export function pricingMarkup(): number {
+  const n = Number.parseFloat(getSetting(MARKUP_KEY) ?? '')
+  return Number.isFinite(n) && n > 0 ? n : DEFAULT_MARKUP
+}
+
+export function setPricingMarkup(markup: number): void {
+  setSetting(MARKUP_KEY, String(markup))
+}
+
+/**
+ * Fill model_pricing for every model that has an upstream price and no
+ * explicit rate yet: charge = upstream x markup. Models already listed are
+ * left alone, so an operator's hand-set rate survives a re-seed. Returns the
+ * number of rows written.
+ */
+export function seedModelPricingFromUpstream(markup: number = pricingMarkup()): number {
+  const rows = getDb().prepare(`
+    SELECT platform, model_id, paid_input_per_m AS i, paid_output_per_m AS o
+    FROM models
+    WHERE paid_input_per_m IS NOT NULL AND paid_output_per_m IS NOT NULL
+      AND paid_input_per_m >= 0 AND paid_output_per_m >= 0
+  `).all() as { platform: string; model_id: string; i: number; o: number }[]
+  let written = 0
+  const tx = getDb().transaction(() => {
+    for (const r of rows) {
+      const res = getDb().prepare(`
+        INSERT INTO model_pricing (platform, model_id, input_usd_per_million, output_usd_per_million, cached_input_usd_per_million, note, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
+        ON CONFLICT(platform, model_id) DO NOTHING
+      `).run(r.platform, r.model_id, Math.round(r.i * markup * USD), Math.round(r.o * markup * USD), Math.round(r.i * markup * USD * 0.1), `seeded: upstream x ${markup}`)
+      written += res.changes
+    }
+  })
+  tx()
+  return written
 }
