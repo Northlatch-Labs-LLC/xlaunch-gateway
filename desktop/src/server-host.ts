@@ -15,6 +15,7 @@ import { restoreProxySettings, flushProxyCache } from '../../server/src/lib/prox
 import { startHealthChecker, checkAllKeys } from '../../server/src/services/health.js';
 import { startCooldownProbe } from '../../server/src/services/cooldown-probe.js';
 import { startCustomModelSync } from '../../server/src/services/custom-model-sync.js';
+import { startHarnessAccessPrune } from '../../server/src/services/harness-access.js';
 import { startBackupScheduler } from '../../server/src/services/backups.js';
 import { startPaymentWatcher } from '../../server/src/services/payment-watcher.js';
 import { cleanupExpiredCooldowns } from '../../server/src/services/ratelimit.js';
@@ -98,6 +99,10 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
   startPaymentWatcher();
   startBackupScheduler(scheduler);
   startCustomModelSync(getDb(), scheduler);
+  // Expired harness-access links are credentials with a day to live; the
+  // server sweeps them at boot and hourly (server/src/index.ts). The desktop
+  // embedder runs the same DB, so it needs the same sweep.
+  startHarnessAccessPrune(scheduler);
   // Post-sleep recovery — the menu-bar app on a laptop is the canonical
   // lid-close case: flush pooled sockets and force-re-probe every key so the
   // first request after wake doesn't ride a dead connection or a pre-sleep

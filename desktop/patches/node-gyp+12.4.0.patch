@@ -1,0 +1,53 @@
+diff --git a/node_modules/node-gyp/lib/install.js b/node_modules/node-gyp/lib/install.js
+index 3580cdd..92483b2 100644
+--- a/node_modules/node-gyp/lib/install.js
++++ b/node_modules/node-gyp/lib/install.js
+@@ -4,6 +4,12 @@ const { createWriteStream, promises: fs } = require('graceful-fs')
+ const os = require('os')
+ const { backOff } = require('exponential-backoff')
+ const tar = require('tar')
++// PATCH (xlaunch-gateway 2026-12 dep-security wave): node-tar 8 requires an
++// `fs` option (callback + promise surface) whenever `file` is set, and no
++// longer participates in stream `pipeline()` for extract — the streaming
++// call below now collects chunks and passes them as `input`. See
++// desktop/patches/node-gyp+12.4.0.patch.
++const tarFs = Object.assign({}, require('fs'), require('fs/promises'))
+ const path = require('path')
+ const { Transform, promises: { pipeline } } = require('stream')
+ const crypto = require('crypto')
+@@ -210,6 +216,7 @@ async function install (gyp, argv) {
+         if (tarPath) {
+           await tar.extract({
+             file: tarPath,
++            fs: tarFs,
+             strip: 1,
+             filter: isValid,
+             onwarn,
+@@ -231,12 +238,21 @@ async function install (gyp, argv) {
+                 contentShasums[filename] = checksum
+                 log.verbose('content checksum', filename, checksum)
+               }),
+-              tar.extract({
+-                strip: 1,
+-                cwd: tarExtractDir,
+-                filter: isValid,
+-                onwarn
+-              })
++              // tar 8 dropped pipeline()/stream integration for extract;
++              // collect the body into memory and hand it over as `input`.
++              // (Headers tarballs are ~tens of MB; acceptable one-shot cost.)
++              await (async () => {
++                const chunks = []
++                for await (const chunk of res.body) chunks.push(chunk)
++                return tar.extract({
++                  input: chunks,
++                  strip: 1,
++                  cwd: tarExtractDir,
++                  filter: isValid,
++                  onwarn,
++                  fs: tarFs
++                })
++              })()
+             )
+           } catch (err) {
+           // something went wrong downloading the tarball?

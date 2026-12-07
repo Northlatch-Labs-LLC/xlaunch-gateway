@@ -1,0 +1,60 @@
+diff --git a/node_modules/app-builder-lib/out/targets/archive.js b/node_modules/app-builder-lib/out/targets/archive.js
+index 11f8de4..9c28c53 100644
+--- a/node_modules/app-builder-lib/out/targets/archive.js
++++ b/node_modules/app-builder-lib/out/targets/archive.js
+@@ -8,6 +8,10 @@ const builder_util_1 = require("builder-util");
+ const fs_extra_1 = require("fs-extra");
+ const path = require("path");
+ const tar_1 = require("tar");
++// PATCH (xlaunch-gateway 2026-12 dep-security wave): node-tar 8 requires `fs`
++// (callback + promise surface) whenever `file` is set. See
++// app-builder-lib+26.18.1.patch.
++const tarFs = Object.assign({}, require("fs"), require("fs/promises"));
+ const core_1 = require("../core");
+ const linux_1 = require("../toolsets/linux");
+ const _7zip_1 = require("../toolsets/7zip");
+@@ -36,7 +40,7 @@ async function tar({ compression, format, outFile, dirToArchive, isMacApp, tempD
+         tarDirectory = path.basename(dirToArchive);
+     }
+     await Promise.all([
+-        (0, tar_1.create)(tarArgs, [tarDirectory]),
++        (0, tar_1.create)({ ...tarArgs, fs: tarFs }, [tarDirectory]),
+         // remove file before - 7z doesn't overwrite file, but update
+         (0, builder_util_1.unlinkIfExists)(outFile),
+     ]);
+diff --git a/node_modules/app-builder-lib/out/util/electronGet.js b/node_modules/app-builder-lib/out/util/electronGet.js
+index 11a859b..3353b03 100644
+--- a/node_modules/app-builder-lib/out/util/electronGet.js
++++ b/node_modules/app-builder-lib/out/util/electronGet.js
+@@ -26,6 +26,13 @@ const path = require("path");
+ const lockfile = require("proper-lockfile");
+ const promises_1 = require("stream/promises");
+ const tar = require("tar");
++// PATCH (xlaunch-gateway 2026-12 dep-security wave): node-tar 8 requires an
++// `fs` option carrying BOTH callback and promise APIs whenever `file` is set
++// (and tar 8.x no longer accepts Node read streams in `pipeline()` for
++// extract). Upstream electron-builder still calls tar.extract({file, cwd})
++// with no fs, which throws at first electron download. See patches/
++// app-builder-lib+26.18.1.patch and desktop/scripts/verify-dep-compat.mjs.
++const tarFs = Object.assign({}, require("fs"), require("fs/promises"));
+ const unzipper = require("unzipper");
+ const builder_util_runtime_1 = require("builder-util-runtime");
+ const cacheState_1 = require("./cacheState");
+@@ -214,7 +221,7 @@ async function extractArchive(file, dir) {
+             await new Promise(r => setTimeout(r, 300 * (i + 1)));
+         }
+         if (file.endsWith(".tar.gz") || file.endsWith(".tgz")) {
+-            await tar.extract({ file, cwd: tmpDir, strip: 1 });
++            await tar.extract({ file, cwd: tmpDir, strip: 1, fs: tarFs });
+         }
+         else if (file.endsWith(".tar.xz") || file.endsWith(".txz") || file.endsWith(".tar.7z")) {
+             // Compressed tarballs node-tar cannot decompress itself (xz, 7z): use 7za to strip the outer
+@@ -231,7 +238,7 @@ async function extractArchive(file, dir) {
+                 if (innerTar == null) {
+                     throw new Error(`decompression of ${path.basename(file)} produced no .tar archive`);
+                 }
+-                await tar.extract({ file: path.join(decompressOutDir, innerTar), cwd: tmpDir, strip: 1 });
++                await tar.extract({ file: path.join(decompressOutDir, innerTar), cwd: tmpDir, strip: 1, fs: tarFs });
+             }
+             finally {
+                 await fs.rm(decompressOutDir, { recursive: true, force: true });

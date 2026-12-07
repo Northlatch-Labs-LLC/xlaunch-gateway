@@ -78,6 +78,13 @@ vi.mock('../../../server/src/services/custom-model-sync.js', () => ({
   }),
 }));
 
+vi.mock('../../../server/src/services/harness-access.js', () => ({
+  startHarnessAccessPrune: vi.fn(() => {
+    calls.push('startHarnessAccessPrune');
+    return () => undefined;
+  }),
+}));
+
 vi.mock('../../../server/src/lib/wake-detect.js', () => ({
   startWakeDetect: vi.fn(() => {
     calls.push('startWakeDetect');
@@ -169,6 +176,7 @@ describe('desktop server boot sequence (#949)', () => {
       'startPaymentWatcher',
       'startBackupScheduler',
       'startCustomModelSync',
+      'startHarnessAccessPrune',
       'startWakeDetect',
     ]);
   });
