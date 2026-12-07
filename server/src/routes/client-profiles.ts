@@ -3,7 +3,12 @@ import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { getDb } from '../db/index.js';
 import { encrypt, decrypt, maskKey } from '../lib/crypto.js';
-import { mintClientProfileKey, hashClientProfileKey } from '../lib/system-prompt.js';
+import {
+  mintClientProfileKey,
+  hashClientProfileKey,
+  parseAllowedModels,
+  serializeAllowedModels,
+} from '../lib/system-prompt.js';
 import { CAP_PERIODS, capStatusFor, normalizeCapPeriod, resetProfileUsage } from '../services/client-profile-quota.js';
 
 // Client-profile CRUD (#411), mounted under /api/client-profiles behind the
@@ -22,12 +27,14 @@ const MAX_PROMPT_LEN = 32_000;
 // which returns the profile to unlimited.
 const tokenCapSchema = z.number().int().positive().nullable();
 const capPeriodSchema = z.enum(['day', 'month', 'total']);
+const allowedModelsSchema = z.array(z.string().trim().min(1).max(120)).max(50).nullable();
 
 const createSchema = z.object({
   name: z.string().trim().min(1).max(MAX_NAME_LEN),
   systemPrompt: z.string().max(MAX_PROMPT_LEN).nullish(),
   tokenCap: tokenCapSchema.optional(),
   capPeriod: capPeriodSchema.optional(),
+  allowedModels: allowedModelsSchema.optional(),
 });
 
 const updateSchema = z.object({
@@ -38,6 +45,7 @@ const updateSchema = z.object({
   enabled: z.boolean().optional(),
   tokenCap: tokenCapSchema.optional(),
   capPeriod: capPeriodSchema.optional(),
+  allowedModels: allowedModelsSchema.optional(),
 });
 
 interface ProfileRow {
@@ -50,6 +58,7 @@ interface ProfileRow {
   enabled: number;
   token_cap: number | null;
   cap_period: string | null;
+  allowed_models: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -74,6 +83,7 @@ function toJson(row: ProfileRow) {
     enabled: row.enabled === 1,
     tokenCap: row.token_cap,
     capPeriod: normalizeCapPeriod(row.cap_period),
+    allowedModels: parseAllowedModels(row.allowed_models),
     usage: {
       used: status?.used ?? 0,
       requests: status?.requests ?? 0,
@@ -121,8 +131,8 @@ clientProfilesRouter.post('/', (req: Request, res: Response) => {
   const { encrypted, iv, authTag } = encrypt(key);
   const prompt = parsed.data.systemPrompt?.trim() || null;
   const info = getDb().prepare(`
-    INSERT INTO client_profiles (name, token_hash, encrypted_key, iv, auth_tag, system_prompt, token_cap, cap_period)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO client_profiles (name, token_hash, encrypted_key, iv, auth_tag, system_prompt, token_cap, cap_period, allowed_models)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     parsed.data.name,
     hashClientProfileKey(key),
@@ -132,6 +142,7 @@ clientProfilesRouter.post('/', (req: Request, res: Response) => {
     prompt,
     parsed.data.tokenCap ?? null,
     parsed.data.capPeriod ?? 'month',
+    serializeAllowedModels(parsed.data.allowedModels),
   );
   const row = getProfile(Number(info.lastInsertRowid))!;
   // The only time the full key leaves the server (besides rotate).
@@ -149,13 +160,16 @@ clientProfilesRouter.patch('/:id', (req: Request, res: Response) => {
   const row = getProfile(id);
   if (!row) return notFound(res);
 
-  const { name, systemPrompt, enabled, tokenCap, capPeriod } = parsed.data;
+  const { name, systemPrompt, enabled, tokenCap, capPeriod, allowedModels } = parsed.data;
   const nextPrompt = systemPrompt === undefined
     ? row.system_prompt
     : (systemPrompt?.trim() || null);
+  const nextAllowedModels = allowedModels === undefined
+    ? row.allowed_models
+    : serializeAllowedModels(allowedModels);
   getDb().prepare(`
     UPDATE client_profiles
-    SET name = ?, system_prompt = ?, enabled = ?, token_cap = ?, cap_period = ?, updated_at = datetime('now')
+    SET name = ?, system_prompt = ?, enabled = ?, token_cap = ?, cap_period = ?, allowed_models = ?, updated_at = datetime('now')
     WHERE id = ?
   `).run(
     name ?? row.name,
@@ -163,6 +177,7 @@ clientProfilesRouter.patch('/:id', (req: Request, res: Response) => {
     enabled === undefined ? row.enabled : (enabled ? 1 : 0),
     tokenCap === undefined ? row.token_cap : tokenCap,
     capPeriod ?? normalizeCapPeriod(row.cap_period),
+    nextAllowedModels,
     id,
   );
   res.json(toJson(getProfile(id)!));

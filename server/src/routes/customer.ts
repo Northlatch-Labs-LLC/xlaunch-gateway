@@ -12,7 +12,18 @@ import type { Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { getDb } from '../db/index.js';
 import { encrypt, decrypt, maskKey } from '../lib/crypto.js';
-import { mintClientProfileKey, hashClientProfileKey } from '../lib/system-prompt.js';
+import {
+  mintClientProfileKey,
+  hashClientProfileKey,
+  parseAllowedModels,
+  serializeAllowedModels,
+} from '../lib/system-prompt.js';
+import {
+  accountCapStatusFor,
+  capStatusFor,
+  normalizeCapPeriod,
+} from '../services/client-profile-quota.js';
+import { pricingMode } from '../services/pricing.js';
 import {
   MIN_PASSWORD_LENGTH,
   completePasswordReset,
@@ -36,16 +47,25 @@ import {
 } from '../services/harness-access.js';
 import {
   mailConfig,
+  sendEvaluationLeadMail,
   sendHarnessAccessMail,
   sendPasswordResetMail,
   sendSignupMail,
   sendVerificationMail,
 } from '../services/mailer.js';
 import { createAdminRateLimiter } from '../middleware/rateLimit.js';
-import { balanceOf, ledgerFor, usdPerMillionTokens, billingEnabled, suiUsdRate } from '../services/billing.js';
+import {
+  balanceOf,
+  billingEnabled,
+  isSafeAlertWebhookUrl,
+  ledgerFor,
+  suiUsdRate,
+  usdPerMillionTokens,
+} from '../services/billing.js';
 import { paymentConfig, isBlockedWalletAddress } from '../services/payment-watcher.js';
 import {
   createNowPaymentsInvoice,
+  getCustomerInvoice,
   listCustomerInvoices,
   nowpaymentsConfig,
   NowPaymentsError,
@@ -82,8 +102,29 @@ const walletChallengeSchema = z.object({
   address: z.string().trim().min(10).max(120),
 });
 
+const capPeriodSchema = z.enum(['day', 'month', 'total']);
+const allowedModelsSchema = z.array(z.string().trim().min(1).max(120)).max(50).nullable();
+
 const keySchema = z.object({
   name: z.string().trim().min(1).max(100),
+  tokenCap: z.number().int().positive().max(1_000_000_000_000).nullable().optional(),
+  capPeriod: capPeriodSchema.optional(),
+  allowedModels: allowedModelsSchema.optional(),
+});
+
+const keyUpdateSchema = z.object({
+  name: z.string().trim().min(1).max(100).optional(),
+  enabled: z.boolean().optional(),
+  tokenCap: z.number().int().positive().max(1_000_000_000_000).nullable().optional(),
+  capPeriod: capPeriodSchema.optional(),
+  allowedModels: allowedModelsSchema.optional(),
+});
+
+const budgetUpdateSchema = z.object({
+  accountTokenCap: z.number().int().positive().max(1_000_000_000_000).nullable().optional(),
+  accountCapPeriod: capPeriodSchema.optional(),
+  lowBalanceAlertMicros: z.number().int().min(0).max(1_000_000_000_000).nullable().optional(),
+  alertWebhookUrl: z.string().trim().max(500).nullable().optional(),
 });
 
 const checkoutSchema = z.object({
@@ -398,16 +439,37 @@ customerRouter.get('/me', requireCustomer, (req: Request, res: Response) => {
   const config = paymentConfig();
   const np = nowpaymentsConfig();
   const currentSuiRate = suiUsdRate();
+  const prefs = getDb().prepare(`
+    SELECT account_cap_period, low_balance_alert_micros, alert_webhook_url
+    FROM customers WHERE id = ?
+  `).get(customer.id) as {
+    account_cap_period: string | null;
+    low_balance_alert_micros: number | null;
+    alert_webhook_url: string | null;
+  } | undefined;
+  const accountCap = accountCapStatusFor(customer.id) ?? {
+    cap: null,
+    period: normalizeCapPeriod(prefs?.account_cap_period),
+    periodStart: null,
+    used: 0,
+    requests: 0,
+    remaining: null,
+    exceeded: false,
+  };
   res.json({
     email: customer.email,
     emailVerified: customer.emailVerified,
     balanceMicros: balanceOf(customer.id),
     billingEnabled: billingEnabled(),
+    pricingMode: pricingMode(),
     usdPerMillionTokens: usdPerMillionTokens(),
     suiUsdRate: currentSuiRate,
     // The plan in force, or null for pay as you go. Null is a real answer, not
     // a missing one: an account that never subscribed holds no plan.
     plan: planFor(customer.id),
+    accountCap,
+    lowBalanceAlertMicros: prefs?.low_balance_alert_micros ?? null,
+    alertWebhookUrl: prefs?.alert_webhook_url ?? null,
     // Where to send funds, so the portal never hardcodes an address.
     // Omit treasury.sui while suiUsdRate <= 0 so customers cannot deposit SUI
     // that would silently credit $0.00.
@@ -426,8 +488,125 @@ customerRouter.get('/me', requireCustomer, (req: Request, res: Response) => {
   });
 });
 
+customerRouter.patch('/budget', requireCustomer, (req: Request, res: Response) => {
+  const customer = current(req);
+  if (!customer.emailVerified) {
+    res.status(403).json({ error: { message: 'Verify your email before changing budget settings' } });
+    return;
+  }
+  const parsed = budgetUpdateSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: { message: 'Invalid budget settings' } });
+    return;
+  }
+  const db = getDb();
+  const existing = db.prepare(`
+    SELECT account_token_cap, account_cap_period, low_balance_alert_micros, alert_webhook_url
+    FROM customers WHERE id = ?
+  `).get(customer.id) as {
+    account_token_cap: number | null;
+    account_cap_period: string | null;
+    low_balance_alert_micros: number | null;
+    alert_webhook_url: string | null;
+  } | undefined;
+  if (!existing) {
+    res.status(404).json({ error: { message: 'Customer not found' } });
+    return;
+  }
+
+  let nextWebhook = existing.alert_webhook_url;
+  if (parsed.data.alertWebhookUrl !== undefined) {
+    const raw = parsed.data.alertWebhookUrl?.trim() ?? '';
+    if (raw === '') {
+      nextWebhook = null;
+    } else if (!isSafeAlertWebhookUrl(raw)) {
+      res.status(400).json({ error: { message: 'Alert webhook URL must be a public https:// endpoint' } });
+      return;
+    } else {
+      nextWebhook = raw;
+    }
+  }
+
+  const nextAlertMicros = parsed.data.lowBalanceAlertMicros === undefined
+    ? existing.low_balance_alert_micros
+    : (parsed.data.lowBalanceAlertMicros === null || parsed.data.lowBalanceAlertMicros === 0
+      ? null
+      : parsed.data.lowBalanceAlertMicros);
+  const nextCap = parsed.data.accountTokenCap === undefined
+    ? existing.account_token_cap
+    : parsed.data.accountTokenCap;
+  const nextPeriod = parsed.data.accountCapPeriod ?? normalizeCapPeriod(existing.account_cap_period);
+
+  db.prepare(`
+    UPDATE customers
+    SET account_token_cap = ?, account_cap_period = ?, low_balance_alert_micros = ?, alert_webhook_url = ?
+    WHERE id = ?
+  `).run(nextCap, nextPeriod, nextAlertMicros, nextWebhook, customer.id);
+
+  res.json({
+    accountCap: accountCapStatusFor(customer.id) ?? {
+      cap: null,
+      period: nextPeriod,
+      periodStart: null,
+      used: 0,
+      requests: 0,
+      remaining: null,
+      exceeded: false,
+    },
+    lowBalanceAlertMicros: nextAlertMicros,
+    alertWebhookUrl: nextWebhook,
+  });
+});
+
 customerRouter.get('/invoices', requireCustomer, (req: Request, res: Response) => {
   res.json(listCustomerInvoices(current(req).id, 20));
+});
+
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+customerRouter.get('/invoices/:orderId/receipt', requireCustomer, (req: Request, res: Response) => {
+  const customer = current(req);
+  const orderId = String(req.params.orderId ?? '').trim();
+  if (!orderId || orderId.length > 128) {
+    res.status(400).json({ error: { message: 'Invalid order id' } });
+    return;
+  }
+  const invoice = getCustomerInvoice(customer.id, orderId);
+  if (!invoice) {
+    res.status(404).json({ error: { message: 'Invoice not found' } });
+    return;
+  }
+  const receipt = {
+    receiptNumber: invoice.orderId,
+    invoiceId: invoice.invoiceId,
+    paymentId: invoice.paymentId,
+    customerEmail: customer.email,
+    status: invoice.status,
+    sandbox: invoice.sandbox,
+    amountUsd: (invoice.amountCents / 100).toFixed(2),
+    usdMicros: invoice.usdMicros,
+    payCurrency: invoice.payCurrency,
+    createdAt: invoice.createdAt,
+    updatedAt: invoice.updatedAt,
+    issuer: 'Northlatch Labs LLC · Xlaunch Gateway',
+    paymentProcessor: 'NOWPayments',
+  };
+  const wantsHtml = String(req.query.format ?? '').toLowerCase() === 'html'
+    || (req.query.format === undefined && req.accepts(['json', 'html']) === 'html');
+  if (wantsHtml) {
+    res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'");
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Receipt ${escapeHtml(receipt.receiptNumber)}</title><style>body{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;max-width:680px;margin:40px auto;padding:24px;color:#111;line-height:1.5}h1{font-size:1.25rem;margin:0 0 8px}table{width:100%;border-collapse:collapse;margin-top:20px}th,td{text-align:left;padding:8px 0;border-bottom:1px solid #ddd}th{color:#555;font-weight:500;width:40%}.meta{color:#555;font-size:.875rem}</style></head><body><h1>Xlaunch Gateway — Payment Receipt</h1><p class="meta">${escapeHtml(receipt.issuer)}${receipt.sandbox ? ' (SANDBOX TEST RECEIPT)' : ''}</p><table><tr><th>Receipt / Order ID</th><td>${escapeHtml(receipt.receiptNumber)}</td></tr><tr><th>Account Email</th><td>${escapeHtml(receipt.customerEmail)}</td></tr><tr><th>Amount</th><td>$${escapeHtml(receipt.amountUsd)} USD</td></tr><tr><th>Status</th><td>${escapeHtml(receipt.status)}</td></tr><tr><th>Processor</th><td>${escapeHtml(receipt.paymentProcessor)}${receipt.payCurrency ? ` (${escapeHtml(receipt.payCurrency.toUpperCase())})` : ''}</td></tr><tr><th>Invoice ID</th><td>${escapeHtml(receipt.invoiceId ?? '—')}</td></tr><tr><th>Payment ID</th><td>${escapeHtml(receipt.paymentId ?? '—')}</td></tr><tr><th>Created</th><td>${escapeHtml(receipt.createdAt)}</td></tr><tr><th>Updated</th><td>${escapeHtml(receipt.updatedAt)}</td></tr></table></body></html>`);
+    return;
+  }
+  res.json(receipt);
 });
 
 customerRouter.post('/checkout', requireCustomer, async (req: Request, res: Response) => {
@@ -589,9 +768,40 @@ customerRouter.delete('/wallets/:id', requireCustomer, (req: Request, res: Respo
   res.json({ success: true });
 });
 
+function csvField(value: string | number): string {
+  let s = String(value);
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  if (/[",\n\r]/.test(s)) return `"${s.replaceAll('"', '""')}"`;
+  return s;
+}
+
 customerRouter.get('/ledger', requireCustomer, (req: Request, res: Response) => {
   const customer = current(req);
   res.json({ balanceMicros: balanceOf(customer.id), entries: ledgerFor(customer.id, 200) });
+});
+
+customerRouter.get('/ledger.csv', requireCustomer, (req: Request, res: Response) => {
+  const customer = current(req);
+  const entries = ledgerFor(customer.id, 5000);
+  const lines = ['id,created_at,kind,reason,input_tokens,output_tokens,usd_micros,signed_usd'];
+  for (const e of entries) {
+    const signedMicros = e.kind === 'credit' ? e.usdMicros : -e.usdMicros;
+    const signedUsd = (signedMicros / 1_000_000).toFixed(6);
+    lines.push([
+      csvField(e.id),
+      csvField(e.createdAt),
+      csvField(e.kind),
+      csvField(e.reason),
+      csvField(e.inputTokens),
+      csvField(e.outputTokens),
+      csvField(e.usdMicros),
+      csvField(signedUsd),
+    ].join(','));
+  }
+  const day = new Date().toISOString().slice(0, 10);
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="xlaunch-ledger-${day}.csv"`);
+  res.send(`${lines.join('\n')}\n`);
 });
 
 customerRouter.get('/payments', requireCustomer, (req: Request, res: Response) => {
@@ -612,30 +822,53 @@ customerRouter.get('/payments', requireCustomer, (req: Request, res: Response) =
   })));
 });
 
+interface CustomerKeyRow {
+  id: number;
+  name: string;
+  encrypted_key: string;
+  iv: string;
+  auth_tag: string;
+  enabled: number;
+  token_cap: number | null;
+  cap_period: string | null;
+  allowed_models: string | null;
+  created_at: string;
+}
+
+function customerKeySummary(row: CustomerKeyRow) {
+  let masked = '[unavailable]';
+  try {
+    masked = maskKey(decrypt(row.encrypted_key, row.iv, row.auth_tag));
+  } catch {
+    // A key encrypted under a rotated ENCRYPTION_KEY still authenticates —
+    // auth reads the hash — so the row stays usable without its masked form.
+  }
+  const status = capStatusFor(row.id);
+  return {
+    id: row.id,
+    name: row.name,
+    maskedKey: masked,
+    enabled: row.enabled === 1,
+    tokenCap: row.token_cap,
+    capPeriod: normalizeCapPeriod(row.cap_period),
+    allowedModels: parseAllowedModels(row.allowed_models),
+    usage: {
+      used: status?.used ?? 0,
+      requests: status?.requests ?? 0,
+      remaining: status?.remaining ?? null,
+      periodStart: status?.periodStart ?? null,
+      exceeded: status?.exceeded ?? false,
+    },
+    createdAt: row.created_at,
+  };
+}
+
 customerRouter.get('/keys', requireCustomer, (req: Request, res: Response) => {
   const rows = getDb().prepare(`
-    SELECT id, name, encrypted_key, iv, auth_tag, enabled, created_at
+    SELECT id, name, encrypted_key, iv, auth_tag, enabled, token_cap, cap_period, allowed_models, created_at
     FROM client_profiles WHERE customer_id = ? ORDER BY id
-  `).all(current(req).id) as {
-    id: number; name: string; encrypted_key: string; iv: string; auth_tag: string;
-    enabled: number; created_at: string;
-  }[];
-  res.json(rows.map(row => {
-    let masked = '[unavailable]';
-    try {
-      masked = maskKey(decrypt(row.encrypted_key, row.iv, row.auth_tag));
-    } catch {
-      // A key encrypted under a rotated ENCRYPTION_KEY still authenticates —
-      // auth reads the hash — so the row stays usable without its masked form.
-    }
-    return {
-      id: row.id,
-      name: row.name,
-      maskedKey: masked,
-      enabled: row.enabled === 1,
-      createdAt: row.created_at,
-    };
-  }));
+  `).all(current(req).id) as CustomerKeyRow[];
+  res.json(rows.map(customerKeySummary));
 });
 
 customerRouter.post('/keys', requireCustomer, (req: Request, res: Response) => {
@@ -652,12 +885,76 @@ customerRouter.post('/keys', requireCustomer, (req: Request, res: Response) => {
   }
   const key = mintClientProfileKey();
   const { encrypted, iv, authTag } = encrypt(key);
+  const capPeriod = parsed.data.capPeriod ?? 'month';
+  const tokenCap = parsed.data.tokenCap ?? null;
+  const allowedModels = serializeAllowedModels(parsed.data.allowedModels);
   const info = getDb().prepare(`
-    INSERT INTO client_profiles (name, token_hash, encrypted_key, iv, auth_tag, system_prompt, customer_id)
-    VALUES (?, ?, ?, ?, ?, NULL, ?)
-  `).run(parsed.data.name, hashClientProfileKey(key), encrypted, iv, authTag, current(req).id);
+    INSERT INTO client_profiles (name, token_hash, encrypted_key, iv, auth_tag, system_prompt, token_cap, cap_period, allowed_models, customer_id)
+    VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)
+  `).run(
+    parsed.data.name,
+    hashClientProfileKey(key),
+    encrypted,
+    iv,
+    authTag,
+    tokenCap,
+    capPeriod,
+    allowedModels,
+    current(req).id,
+  );
+  const row = getDb().prepare(`
+    SELECT id, name, encrypted_key, iv, auth_tag, enabled, token_cap, cap_period, allowed_models, created_at
+    FROM client_profiles WHERE id = ?
+  `).get(Number(info.lastInsertRowid)) as CustomerKeyRow;
   // The only time the full key leaves the server.
-  res.status(201).json({ id: Number(info.lastInsertRowid), name: parsed.data.name, key });
+  res.status(201).json({ ...customerKeySummary(row), key });
+});
+
+customerRouter.patch('/keys/:id', requireCustomer, (req: Request, res: Response) => {
+  if (!current(req).emailVerified) {
+    res.status(403).json({ error: { message: 'Verify your email before updating an API key' } });
+    return;
+  }
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    res.status(400).json({ error: { message: 'Invalid key id' } });
+    return;
+  }
+  const parsed = keyUpdateSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: { message: 'Invalid key update' } });
+    return;
+  }
+  const db = getDb();
+  const existing = db.prepare(`
+    SELECT id, name, encrypted_key, iv, auth_tag, enabled, token_cap, cap_period, allowed_models, created_at
+    FROM client_profiles WHERE id = ? AND customer_id = ?
+  `).get(id, current(req).id) as CustomerKeyRow | undefined;
+  if (!existing) {
+    res.status(404).json({ error: { message: 'Key not found' } });
+    return;
+  }
+  const nextAllowedModels = parsed.data.allowedModels === undefined
+    ? existing.allowed_models
+    : serializeAllowedModels(parsed.data.allowedModels);
+  db.prepare(`
+    UPDATE client_profiles
+    SET name = ?, enabled = ?, token_cap = ?, cap_period = ?, allowed_models = ?, updated_at = datetime('now')
+    WHERE id = ? AND customer_id = ?
+  `).run(
+    parsed.data.name ?? existing.name,
+    parsed.data.enabled === undefined ? existing.enabled : (parsed.data.enabled ? 1 : 0),
+    parsed.data.tokenCap === undefined ? existing.token_cap : parsed.data.tokenCap,
+    parsed.data.capPeriod ?? normalizeCapPeriod(existing.cap_period),
+    nextAllowedModels,
+    id,
+    current(req).id,
+  );
+  const updated = db.prepare(`
+    SELECT id, name, encrypted_key, iv, auth_tag, enabled, token_cap, cap_period, allowed_models, created_at
+    FROM client_profiles WHERE id = ?
+  `).get(id) as CustomerKeyRow;
+  res.json(customerKeySummary(updated));
 });
 
 customerRouter.delete('/keys/:id', requireCustomer, (req: Request, res: Response) => {
@@ -830,3 +1127,156 @@ customerRouter.get('/catalog', (_req: Request, res: Response) => {
     })),
   });
 });
+
+// ------------------------------------------------ enterprise evaluation leads
+
+const evaluationLeadSchema = z.object({
+  name: z.string().trim().min(1, 'Name is required').max(120),
+  email: z.string().trim().email('Enter a valid work email').max(200),
+  company: z.string().trim().min(1, 'Company is required').max(160),
+  workload: z.string().trim().min(10, 'Describe your workload (at least 10 characters)').max(2000),
+  currentProviders: z.string().trim().max(300).optional(),
+  expectedVolume: z.string().trim().max(120).optional(),
+  deploymentConstraints: z.string().trim().max(500).optional(),
+  timing: z.string().trim().max(120).optional(),
+  utmSource: z.string().trim().max(120).optional(),
+  utmMedium: z.string().trim().max(120).optional(),
+  utmCampaign: z.string().trim().max(120).optional(),
+  referrer: z.string().trim().max(300).optional(),
+  pagePath: z.string().trim().max(200).optional(),
+  website: z.string().max(200).optional(),
+});
+
+customerRouter.post(
+  '/evaluation-leads',
+  createAdminRateLimiter(10),
+  (req: Request, res: Response) => {
+    const parsed = evaluationLeadSchema.safeParse(req.body);
+    if (!parsed.success) {
+      const first = parsed.error.issues[0];
+      res.status(400).json({
+        error: {
+          message: first ? first.message : 'Invalid evaluation request',
+          fields: parsed.error.issues.map(i => ({ path: i.path.join('.'), message: i.message })),
+        },
+      });
+      return;
+    }
+    const d = parsed.data;
+    if (d.website && d.website.trim() !== '') {
+      res.status(400).json({ error: { message: 'Invalid submission' } });
+      return;
+    }
+    const cleanOpt = (v: string | undefined) => (v && v.trim() !== '' ? v.trim() : null);
+    const info = getDb().prepare(`
+      INSERT INTO evaluation_leads (
+        name, email, company, workload,
+        current_providers, expected_volume, deployment_constraints, timing,
+        utm_source, utm_medium, utm_campaign, referrer, page_path
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      d.name,
+      normalizeEmail(d.email),
+      d.company,
+      d.workload,
+      cleanOpt(d.currentProviders),
+      cleanOpt(d.expectedVolume),
+      cleanOpt(d.deploymentConstraints),
+      cleanOpt(d.timing),
+      cleanOpt(d.utmSource),
+      cleanOpt(d.utmMedium),
+      cleanOpt(d.utmCampaign),
+      cleanOpt(d.referrer),
+      cleanOpt(d.pagePath),
+    );
+    const id = Number(info.lastInsertRowid);
+    const reference = `EVAL-${String(id).padStart(4, '0')}`;
+    const row = getDb().prepare('SELECT created_at FROM evaluation_leads WHERE id = ?').get(id) as { created_at: string };
+    void sendEvaluationLeadMail({
+      reference,
+      name: d.name,
+      email: normalizeEmail(d.email),
+      company: d.company,
+      workload: d.workload,
+      currentProviders: cleanOpt(d.currentProviders),
+      expectedVolume: cleanOpt(d.expectedVolume),
+      deploymentConstraints: cleanOpt(d.deploymentConstraints),
+      timing: cleanOpt(d.timing),
+    }).catch(() => undefined);
+
+    res.status(201).json({
+      id,
+      reference,
+      createdAt: row.created_at,
+      message: 'Technical evaluation request recorded.',
+    });
+  },
+);
+
+// ---------------------------------------------------- privacy-safe funnel log
+
+const FUNNEL_EVENTS = [
+  'cta_clicked',
+  'signup_started',
+  'signup_completed',
+  'email_verified',
+  'api_key_created',
+  'quickstart_started',
+  'first_api_request_succeeded',
+  'first_api_request_failed',
+  'budget_configured',
+  'pricing_viewed',
+  'demo_form_started',
+  'demo_form_submitted',
+  'demo_booked',
+  'checkout_started',
+  'checkout_completed',
+  'team_workspace_created',
+] as const;
+
+const funnelEventSchema = z.object({
+  event: z.enum(FUNNEL_EVENTS),
+  pagePath: z.string().trim().max(80).optional(),
+  ctaLocation: z.string().trim().max(80).optional(),
+  integrationType: z.string().trim().max(80).optional(),
+  errorCategory: z.string().trim().max(80).optional(),
+  utmSource: z.string().trim().max(80).optional(),
+});
+
+function sanitizeFunnelMeta(value: string | undefined): string | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (/sk-cp-|xlaunch-|bearer\s+|@/i.test(trimmed)) return '[redacted]';
+  return trimmed.slice(0, 80);
+}
+
+customerRouter.post(
+  '/funnel-events',
+  createAdminRateLimiter(120),
+  (req: Request, res: Response) => {
+    const parsed = funnelEventSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: { message: 'Invalid funnel event' } });
+      return;
+    }
+    const d = parsed.data;
+    const db = getDb();
+    const info = db.prepare(`
+      INSERT INTO funnel_events (event_name, page_path, cta_location, integration_type, error_category, utm_source)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(
+      d.event,
+      sanitizeFunnelMeta(d.pagePath),
+      sanitizeFunnelMeta(d.ctaLocation),
+      sanitizeFunnelMeta(d.integrationType),
+      sanitizeFunnelMeta(d.errorCategory),
+      sanitizeFunnelMeta(d.utmSource),
+    );
+    const id = Number(info.lastInsertRowid);
+    if (id % 500 === 0) {
+      db.prepare('DELETE FROM funnel_events WHERE id <= ?').run(Math.max(0, id - 50_000));
+    }
+    res.status(202).json({ ok: true });
+  },
+);

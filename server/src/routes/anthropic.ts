@@ -10,7 +10,7 @@ import type {
   ChatContentBlock,
 } from '@xlaunch-gateway/shared/types.js';
 import { routeRequest, resolveModelGroupCandidates, resolveStickyPreference, routingReserveTokens, type RouteResult, type ChainRow } from '../services/router.js';
-import { getSetting, getUnifiedApiKey } from '../db/index.js';
+import { getSetting } from '../db/index.js';
 import { contentToString } from '../lib/content.js';
 import { resolveTaskType } from '../lib/task-type.js';
 import { repairToolArguments, toolSchemaMap } from '../lib/tool-args.js';
@@ -20,7 +20,13 @@ import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
 import { convertDocumentBlock, documentRejectionMessage } from '../lib/anthropic-documents.js';
 import { isClientAbortError, newClientAbortError, newHedgeAbortError, isUpstreamClassificationOutput } from '../lib/error-classify.js';
 import { logRequest } from '../lib/request-log.js';
-import { extractApiToken, timingSafeStringEqual, getStickyModel, setStickyModel } from './proxy.js';
+import {
+  checkSpendCap,
+  getStickyModel,
+  resolveInferenceOrDashboardSession,
+  setStickyModel,
+} from './proxy.js';
+import { isModelAllowedForAuth, prependSystemPrompt, type ResolvedAuth } from '../lib/system-prompt.js';
 import { runFallbackLoop, newFallbackState, recordUpstreamSuccess, type ExhaustionBody, setFallbackHeaders, setExhaustionHeaders, type AttemptRecord } from '../lib/fallback-loop.js';
 import { routedViaValue } from '../lib/header-value.js';
 import { applyTokenBudget, tokenBudgetMessage } from '../lib/guardrails.js';
@@ -193,14 +199,21 @@ function newMessageId(): string {
 }
 
 // ── Auth (shared with the OpenAI route) ─────────────────────────────────────
-function authenticate(req: Request, res: Response): boolean {
-  const token = extractApiToken(req);
-  const unifiedKey = getUnifiedApiKey();
-  if (!token || !timingSafeStringEqual(token, unifiedKey)) {
+function authenticateAnthropic(req: Request, res: Response): ResolvedAuth | null {
+  const auth = resolveInferenceOrDashboardSession(req);
+  if (!auth) {
     sendError(res, 401, 'authentication_error', 'Invalid API key');
-    return false;
+    return null;
   }
-  return true;
+  const cap = checkSpendCap(auth);
+  if (!cap.ok) {
+    if (cap.retryAfterSec !== undefined) {
+      res.setHeader('Retry-After', String(cap.retryAfterSec));
+    }
+    sendError(res, cap.status, cap.status === 429 ? 'rate_limit_error' : 'permission_error', cap.message);
+    return null;
+  }
+  return auth;
 }
 
 // ── Request translation: Anthropic → internal (OpenAI-shaped) ───────────────
@@ -438,7 +451,8 @@ function rescuedToToolCalls(
 
 anthropicRouter.post('/messages', async (req: Request, res: Response) => {
   const start = Date.now();
-  if (!authenticate(req, res)) return;
+  const auth = authenticateAnthropic(req, res);
+  if (!auth) return;
 
   const parsed = messagesSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -455,6 +469,11 @@ anthropicRouter.post('/messages', async (req: Request, res: Response) => {
   const routedModel = body.model?.startsWith('claude/')
     ? body.model.slice('claude/'.length)
     : body.model;
+  if (!isModelAllowedForAuth(auth, body.model) && !isModelAllowedForAuth(auth, routedModel)) {
+    const keyName = auth.kind === 'profile' ? auth.name : 'key';
+    sendError(res, 403, 'permission_error', `Model "${requestedModel}" is not permitted by key "${keyName}" allowlist.`);
+    return;
+  }
   // The Anthropic wire format requires max_tokens, but OUR default injection
   // must not change the budget gate's verdict: gating AFTER defaulting made a
   // no-max_tokens request 413 here (input + 1024 over budget) where the chat
@@ -495,6 +514,7 @@ anthropicRouter.post('/messages', async (req: Request, res: Response) => {
     cacheControlPrefixLength: messageHasCacheControl ? messages.length : (systemHasCacheControl ? 1 : 0),
   });
   messages = compressionResult.messages;
+  messages = prependSystemPrompt(messages, auth.systemPrompt);
   res.setHeader('X-FreeLLM-Compress', formatCompressionHeader(compressionResult));
 
   const estimatedInputTokens = estimateTokens(messages);
@@ -1042,7 +1062,8 @@ async function streamCompletion(
 // Anthropic token-counting endpoint. Claude Code calls this to size context
 // windows; we return a heuristic estimate (the proxy doesn't run a tokenizer).
 anthropicRouter.post('/messages/count_tokens', (req: Request, res: Response) => {
-  if (!authenticate(req, res)) return;
+  const auth = authenticateAnthropic(req, res);
+  if (!auth) return;
   const parsed = messagesSchema.safeParse(req.body);
   if (!parsed.success) {
     sendError(res, 400, 'invalid_request_error', 'Invalid request');
@@ -1082,26 +1103,32 @@ anthropicRouter.post('/messages/count_tokens', (req: Request, res: Response) => 
 // the full catalog; /messages strips the synthetic prefix before routing.
 anthropicRouter.get('/models', (req: Request, res: Response, next: NextFunction) => {
   if (!req.headers['anthropic-version']) return next(); // OpenAI client → proxyRouter
-  if (!authenticate(req, res)) return;
+  const auth = authenticateAnthropic(req, res);
+  if (!auth) return;
 
   const { models } = buildModelListing();
   const available = models.filter(m => m.available === 1);
   const aliasesEnabled = getSetting('expose_cc_discovery_aliases') === '1';
+  const hasAllowlist = auth.kind === 'profile' && Boolean(auth.allowedModels && auth.allowedModels.length > 0);
+  const filteredAvailable = hasAllowlist
+    ? available.filter(m => isModelAllowedForAuth(auth, m.id))
+    : available;
+  const filteredClaude = available.length > 0
+    ? claudeFamilyDiscoveryEntries().filter(a => !hasAllowlist || isModelAllowedForAuth(auth, a.id))
+    : [];
   const data = [
-    { type: 'model' as const, id: 'auto', display_name: 'Auto (router picks the best available model)', created_at: MODEL_CREATED_AT },
-    // Only when something can actually serve them: advertising a Sonnet slot
-    // backed by an empty pool would trade "0 models" for a model that 503s.
-    ...(available.length > 0
-      ? claudeFamilyDiscoveryEntries().map(a => ({
-        type: 'model' as const,
-        id: a.id,
-        display_name: a.displayName,
-        created_at: MODEL_CREATED_AT,
-      }))
-      : []),
-    ...available.map(m => ({ type: 'model' as const, id: m.id, display_name: m.name, created_at: MODEL_CREATED_AT })),
+    ...(hasAllowlist
+      ? []
+      : [{ type: 'model' as const, id: 'auto', display_name: 'Auto (router picks the best available model)', created_at: MODEL_CREATED_AT }]),
+    ...filteredClaude.map(a => ({
+      type: 'model' as const,
+      id: a.id,
+      display_name: a.displayName,
+      created_at: MODEL_CREATED_AT,
+    })),
+    ...filteredAvailable.map(m => ({ type: 'model' as const, id: m.id, display_name: m.name, created_at: MODEL_CREATED_AT })),
     ...(aliasesEnabled
-      ? available.map(m => ({
+      ? filteredAvailable.map(m => ({
         type: 'model' as const,
         id: `claude/${m.id}`,
         display_name: `${m.name} (Claude Code)`,

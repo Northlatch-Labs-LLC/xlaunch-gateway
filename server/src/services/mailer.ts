@@ -263,3 +263,76 @@ export function sendVerificationMail(to: string, verifyUrl: string): Promise<Mai
 export function sendPasswordResetMail(to: string, resetUrl: string): Promise<MailResult> {
   return deliver(to, resetMail(resetUrl));
 }
+
+function escapeMailHtml(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+export interface EvaluationLeadMailInput {
+  reference: string;
+  name: string;
+  email: string;
+  company: string;
+  workload: string;
+  currentProviders?: string | null;
+  expectedVolume?: string | null;
+  deploymentConstraints?: string | null;
+  timing?: string | null;
+}
+
+/** Notify Northlatch Labs and send a confirmation receipt for a technical evaluation lead. */
+export async function sendEvaluationLeadMail(lead: EvaluationLeadMailInput): Promise<MailResult> {
+  if (mailConfig() === null) return { sent: false, reason: 'unconfigured' };
+  const salesTarget = process.env.SALES_NOTIFY_EMAIL?.trim() || 'contact@northlatch.dev';
+  const details = [
+    `Reference: ${lead.reference}`,
+    `Name: ${lead.name}`,
+    `Email: ${lead.email}`,
+    `Company: ${lead.company}`,
+    `Primary workload: ${lead.workload}`,
+    lead.currentProviders ? `Current providers: ${lead.currentProviders}` : null,
+    lead.expectedVolume ? `Expected volume: ${lead.expectedVolume}` : null,
+    lead.deploymentConstraints ? `Deployment constraints: ${lead.deploymentConstraints}` : null,
+    lead.timing ? `Timing: ${lead.timing}` : null,
+  ].filter(Boolean).join('\n');
+
+  const internalResult = await deliver(salesTarget, {
+    subject: `[Xlaunch Evaluation ${lead.reference}] ${lead.company} — ${lead.name}`,
+    text: details,
+    html: `<pre style="font-family:ui-monospace,Menlo,monospace;white-space:pre-wrap">${escapeMailHtml(details)}</pre>`,
+  });
+
+  await deliver(lead.email, {
+    subject: `Xlaunch technical evaluation request received (${lead.reference})`,
+    text: [
+      `Hi ${lead.name},`,
+      '',
+      `We recorded your technical evaluation request (${lead.reference}) for ${lead.company}.`,
+      '',
+      'Our standard technical evaluation sequence covers:',
+      '1. Integrate one real workload behind scoped Gateway credentials.',
+      '2. Verify per-key and workspace-wide budget enforcement.',
+      '3. Test defined upstream 429/5xx failure scenarios.',
+      '4. Measure Gateway overhead separately from upstream model latency.',
+      '5. Inspect request and agent-run records and export CSV/JSONL evidence.',
+      '',
+      'While you wait, you can inspect the live security architecture at https://xlaunch.work/security or test a scoped key immediately at https://xlaunch.work/signup?intent=gateway.',
+      '',
+      '— Northlatch Labs LLC (contact@northlatch.dev)',
+    ].join('\n'),
+    html: [
+      `<p>Hi ${escapeMailHtml(lead.name)},</p>`,
+      `<p>We recorded your technical evaluation request (<strong>${escapeMailHtml(lead.reference)}</strong>) for <strong>${escapeMailHtml(lead.company)}</strong>.</p>`,
+      '<p>Our standard evaluation covers integrating one real workload, verifying budget enforcement, testing upstream failure scenarios, separating proxy overhead from upstream latency, and inspecting replayable request/run records.</p>',
+      '<p>You can review our <a href="https://xlaunch.work/security">security architecture</a> or test a scoped key right away at <a href="https://xlaunch.work/signup?intent=gateway">xlaunch.work</a>.</p>',
+      '<p>— Northlatch Labs LLC (<a href="mailto:contact@northlatch.dev">contact@northlatch.dev</a>)</p>',
+    ].join('\n'),
+  });
+
+  return internalResult;
+}

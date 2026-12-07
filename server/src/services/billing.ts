@@ -208,7 +208,7 @@ export function ledgerFor(customerId: number, limit = 100): LedgerEntry[] {
   const rows = getDb().prepare(`
     SELECT id, kind, usd_micros, reason, ref_id, input_tokens, output_tokens, created_at
     FROM billing_ledger WHERE customer_id = ? ORDER BY id DESC LIMIT ?
-  `).all(customerId, Math.min(Math.max(1, limit), 1000)) as {
+  `).all(customerId, Math.min(Math.max(1, limit), 5000)) as {
     id: number; kind: 'credit' | 'debit'; usd_micros: number; reason: string;
     ref_id: number | null; input_tokens: number; output_tokens: number; created_at: string;
   }[];
@@ -250,6 +250,59 @@ export function outOfCredit(profileId: number): { customerId: number; balanceMic
 }
 
 /**
+ * Validate an outbound alert webhook URL against SSRF targets.
+ * Allows public https:// hosts; permits http://127.0.0.1 only under NODE_ENV=test.
+ */
+export function isSafeAlertWebhookUrl(raw: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return false;
+  }
+  const host = url.hostname.toLowerCase();
+  const isLoopbackTest = process.env.NODE_ENV === 'test'
+    && url.protocol === 'http:'
+    && (host === '127.0.0.1' || host === '::1' || host === '[::1]');
+  if (isLoopbackTest) return true;
+  if (url.protocol !== 'https:') return false;
+  if (!host || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) {
+    return false;
+  }
+  const bare = host.replace(/^\[|\]$/g, '').toLowerCase();
+  if (
+    bare === '::1'
+    || bare === '::'
+    || bare.startsWith('fc')
+    || bare.startsWith('fd')
+    || bare.startsWith('fe80:')
+    || bare.startsWith('::ffff:127.')
+    || bare.startsWith('::ffff:10.')
+    || bare.startsWith('::ffff:192.168.')
+    || /^::ffff:172\.(1[6-9]|2\d|3[01])\./.test(bare)
+  ) {
+    return false;
+  }
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(bare);
+  if (ipv4) {
+    const a = Number(ipv4[1]);
+    const b = Number(ipv4[2]);
+    if (
+      a === 0
+      || a === 10
+      || a === 127
+      || (a === 169 && b === 254)
+      || (a === 172 && b >= 16 && b <= 31)
+      || (a === 192 && b === 168)
+      || (a === 100 && b >= 64 && b <= 127)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
  * Charge one served request to the profile's owner. Silent for operator keys
  * and while billing is off.
  * @param profileId - the profile that authenticated the request.
@@ -265,7 +318,8 @@ export function chargeUsage(profileId: number, inputTokens: number, outputTokens
   // same number. Callers without a pre-priced figure fall back to the flat rate.
   const cost = chargedMicros ?? priceRequest(inputTokens, outputTokens);
   if (cost === 0) return;
-  postLedger(customerId, {
+  const balanceBefore = balanceOf(customerId);
+  const balanceAfter = postLedger(customerId, {
     kind: 'debit',
     usdMicros: cost,
     reason: 'inference',
@@ -273,4 +327,39 @@ export function chargeUsage(profileId: number, inputTokens: number, outputTokens
     inputTokens,
     outputTokens,
   });
+  const customer = getDb().prepare(
+    'SELECT email, low_balance_alert_micros, alert_webhook_url FROM customers WHERE id = ?',
+  ).get(customerId) as {
+    email: string;
+    low_balance_alert_micros: number | null;
+    alert_webhook_url: string | null;
+  } | undefined;
+  const threshold = customer?.low_balance_alert_micros ?? null;
+  const webhookUrl = customer?.alert_webhook_url ?? null;
+  if (
+    threshold != null
+    && threshold > 0
+    && webhookUrl
+    && balanceBefore >= threshold
+    && balanceAfter < threshold
+    && isSafeAlertWebhookUrl(webhookUrl)
+  ) {
+    const payload = JSON.stringify({
+      event: 'xlaunch.balance.low',
+      email: customer!.email,
+      balanceMicros: balanceAfter,
+      thresholdMicros: threshold,
+      occurredAt: new Date().toISOString(),
+    });
+    // Fire asynchronously after the ledger write; a slow or unreachable webhook
+    // must never delay or fail inference.
+    queueMicrotask(() => {
+      void fetch(webhookUrl, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: payload,
+        signal: AbortSignal.timeout(5000),
+      }).catch(() => undefined);
+    });
+  }
 }

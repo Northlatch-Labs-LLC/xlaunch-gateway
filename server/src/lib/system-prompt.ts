@@ -38,14 +38,74 @@ export function hashClientProfileKey(key: string): string {
 }
 
 export type ResolvedAuth =
-  | { kind: 'unified'; systemPrompt: null }
-  | { kind: 'profile'; profileId: number; name: string; systemPrompt: string | null };
+  | { kind: 'unified'; systemPrompt: null; allowedModels?: null }
+  | { kind: 'profile'; profileId: number; name: string; systemPrompt: string | null; allowedModels: string[] | null };
 
 interface ProfileRow {
   id: number;
   name: string;
   system_prompt: string | null;
   enabled: number;
+  allowed_models?: string | null;
+}
+
+/**
+ * Parse a stored JSON array of allowed model patterns into a normalized list,
+ * or null when unrestricted.
+ */
+export function parseAllowedModels(raw: string | null | undefined): string[] | null {
+  if (!raw || typeof raw !== 'string') return null;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return null;
+    const cleaned = [...new Set(
+      parsed
+        .filter((v): v is string => typeof v === 'string')
+        .map(v => v.trim())
+        .filter(Boolean),
+    )];
+    return cleaned.length > 0 ? cleaned : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Normalize an incoming array of allowed model patterns for DB persistence.
+ * Returns null when empty/absent (unrestricted).
+ */
+export function serializeAllowedModels(models: readonly string[] | null | undefined): string | null {
+  if (!models || models.length === 0) return null;
+  const cleaned = [...new Set(models.map(v => v.trim()).filter(Boolean))];
+  return cleaned.length > 0 ? JSON.stringify(cleaned) : null;
+}
+
+/**
+ * Check whether an authenticated caller is allowed to request a given model.
+ * Unified keys and profiles with no allowlist may access all models. Profiles
+ * with a non-empty allowlist must specify a matching model (so "auto" cannot
+ * bypass a key's model restriction).
+ */
+export function isModelAllowedForAuth(auth: ResolvedAuth, requestedModel: string | null | undefined): boolean {
+  if (auth.kind !== 'profile' || !auth.allowedModels || auth.allowedModels.length === 0) {
+    return true;
+  }
+  const target = requestedModel?.trim().toLowerCase() ?? '';
+  if (!target || target === 'auto' || target.startsWith('auto:')) {
+    return false;
+  }
+  const shortTarget = target.includes('/') ? target.slice(target.indexOf('/') + 1) : target;
+  for (const rawPattern of auth.allowedModels) {
+    const pattern = rawPattern.trim().toLowerCase();
+    if (!pattern) continue;
+    if (pattern.endsWith('*')) {
+      const prefix = pattern.slice(0, -1);
+      if (target.startsWith(prefix) || shortTarget.startsWith(prefix)) return true;
+    } else if (target === pattern || shortTarget === pattern) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -61,7 +121,7 @@ export function resolveAuth(token: string | undefined): ResolvedAuth | null {
   }
   if (!token.startsWith(CLIENT_PROFILE_KEY_PREFIX)) return null;
   const row = getDb().prepare(
-    'SELECT id, name, system_prompt, enabled FROM client_profiles WHERE token_hash = ?',
+    'SELECT id, name, system_prompt, enabled, allowed_models FROM client_profiles WHERE token_hash = ?',
   ).get(hashClientProfileKey(token)) as ProfileRow | undefined;
   if (!row || !row.enabled) return null;
   const prompt = row.system_prompt != null && row.system_prompt.trim().length > 0
@@ -70,7 +130,13 @@ export function resolveAuth(token: string | undefined): ResolvedAuth | null {
   // Attribute everything this request logs to the profile, so spend caps and
   // per-consumer analytics see it without threading the id through call sites.
   setClientProfile(row.id);
-  return { kind: 'profile', profileId: row.id, name: row.name, systemPrompt: prompt };
+  return {
+    kind: 'profile',
+    profileId: row.id,
+    name: row.name,
+    systemPrompt: prompt,
+    allowedModels: parseAllowedModels(row.allowed_models),
+  };
 }
 
 /**
