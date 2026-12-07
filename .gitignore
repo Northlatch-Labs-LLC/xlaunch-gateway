@@ -24,3 +24,6 @@ update-hermes.sh
 
 # Monetization planning — private, never committed
 monetization/
+
+# Mission worktrees (harness isolation convention; disposable)
+.missions/

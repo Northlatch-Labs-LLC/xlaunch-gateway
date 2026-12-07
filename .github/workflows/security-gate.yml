@@ -33,6 +33,34 @@ jobs:
         # HIGH is the gate: this repo shipped with 4 criticals once; it stays at zero.
         run: npm audit --omit=dev --audit-level=high
 
+  desktop-toolchain:
+    name: desktop toolchain audit + compat
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install desktop toolchain
+        # Installs desktop/package-lock.json (the only nested lockfile —
+        # enforced by check-dep-floor). Electron's postinstall download is
+        # skipped (--ignore-scripts), so patch-package is applied explicitly
+        # in the next step: npm does not run postinstall hooks here.
+        run: npm --prefix desktop ci --ignore-scripts && npm --prefix desktop i --ignore-scripts --no-audit --no-fund
+      - name: Apply toolchain compat patches (patch-package)
+        # Must run with cwd=desktop: patch-package resolves patches/ and the
+        # app tree from the working directory (npm --prefix does not change it).
+        working-directory: desktop
+        run: npm exec patch-package --
+      - name: Dep-floor tripwire (tar/cross-spawn/glob/minimatch >= advisory floors)
+        run: node desktop/scripts/check-dep-floor.mjs
+      - name: Toolchain compat harness (tar8 fs contract, glob14 API, asar4, minimatch11, patches applied)
+        run: npm --prefix desktop run verify:deps
+      - name: Desktop dependency audit (HIGH gate)
+        # The 2026-12 wave: 26 alerts lived here unseen because no job audited
+        # this lockfile. HIGH is the same gate as the root production job.
+        run: npm --prefix desktop audit --omit=dev --audit-level=high
+
   codeql:
     name: CodeQL (javascript-typescript)
     runs-on: ubuntu-latest

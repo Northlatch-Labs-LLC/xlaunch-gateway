@@ -17,25 +17,34 @@
     "dist": "npm run build:all && npm run stage:client && electron-builder --mac --arm64 --publish never",
     "dist:win": "npm run build:all && npm run stage:client && electron-builder --win --x64 --publish never",
     "dist:linux": "npm run build:all && npm run stage:client && electron-builder --linux --x64 --publish never",
+    "postinstall": "patch-package",
+    "verify:deps": "node scripts/verify-dep-compat.mjs",
     "test": "vitest run"
   },
   "dependencies": {
     "better-sqlite3": "^12.10.0"
   },
   "devDependencies": {
-    "@electron/rebuild": "^3.7.0",
+    "@electron/rebuild": "^4.2.1",
     "@types/better-sqlite3": "^7.6.13",
     "@types/node": "^22.0.0",
     "electron": "^45.5.0",
-    "electron-builder": "^26.15.3",
+    "electron-builder": "^26.18.1",
     "esbuild": "^0.28.2",
+    "patch-package": "^8.0.1",
     "typescript": "^5.8.0",
     "vitest": "^4.1.12"
   },
   "overrides": {
-    "tar": "^7.5.19",
-    "minimatch@7.0.0 - 11.0.0": "^11.0.9",
-    "ip-address": "^10.7.6"
+    "tar": "^8.0.2",
+    "minimatch@7.0.0 - 11.0.0": "^11.0.11",
+    "cross-spawn": "^7.1.2",
+    "ip-address": "^10.7.6",
+    "vite": "^7.0.0",
+    "@electron/asar": "^4.3.2",
+    "@electron/universal": "^3.0.6",
+    "glob": "^14.0.6",
+    "rimraf": "^6.1.4"
   },
   "allowScripts": {
     "electron-winstaller@5.4.0": true,

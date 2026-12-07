@@ -1,0 +1,34 @@
+# Dependabot keeps every lockfile in the repo at its patched tier.
+#
+# desktop/package-lock.json is intentional: the desktop app ships its own
+# toolchain (electron-builder, electron, esbuild) that the root workspace
+# never installs (root CI has no desktop job — see the 2026-12 wave, where 26
+# alerts accumulated there invisibly). The security-gate workflow now audits
+# it on every PR; this entry keeps Dependabot's own alerts in sync.
+version: 2
+updates:
+  # Root workspace (server/client/cli/shared).
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 10
+    groups:
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+
+  # Desktop toolchain lockfile.
+  - package-ecosystem: "npm"
+    directory: "/desktop"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 10
+    groups:
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
