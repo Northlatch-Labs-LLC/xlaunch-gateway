@@ -48,7 +48,10 @@ jobs:
         # in the next step: npm does not run postinstall hooks here.
         run: npm --prefix desktop ci --ignore-scripts && npm --prefix desktop i --ignore-scripts --no-audit --no-fund
       - name: Apply toolchain compat patches (patch-package)
-        run: npm --prefix desktop exec patch-package --
+        # Must run with cwd=desktop: patch-package resolves patches/ and the
+        # app tree from the working directory (npm --prefix does not change it).
+        working-directory: desktop
+        run: npm exec patch-package --
       - name: Dep-floor tripwire (tar/cross-spawn/glob/minimatch >= advisory floors)
         run: node desktop/scripts/check-dep-floor.mjs
       - name: Toolchain compat harness (tar8 fs contract, glob14 API, asar4, minimatch11, patches applied)
