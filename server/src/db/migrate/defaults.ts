@@ -44,6 +44,7 @@ import * as nowpaymentsInvoices from '../migrations/20261205_000010_nowpayments_
 import * as routeEconomics from '../migrations/20261207_000001_route_economics.js';
 import * as accountSpendCap from '../migrations/20261207_000002_account_spend_cap.js';
 import * as customerKeyGovernance from '../migrations/20261207_000003_customer_key_governance.js';
+import * as enterpriseLeadsAndFunnelEvents from '../migrations/20261207_000004_enterprise_leads_and_funnel_events.js';
 
 export interface MigrationModule {
   up(db: Db): void;
@@ -100,6 +101,7 @@ export const NOWPAYMENTS_INVOICES_FILENAME = '20261205_000010_nowpayments_invoic
 export const ROUTE_ECONOMICS_FILENAME = '20261207_000001_route_economics.ts';
 export const ACCOUNT_SPEND_CAP_FILENAME = '20261207_000002_account_spend_cap.ts';
 export const CUSTOMER_KEY_GOVERNANCE_FILENAME = '20261207_000003_customer_key_governance.ts';
+export const ENTERPRISE_LEADS_AND_FUNNEL_EVENTS_FILENAME = '20261207_000004_enterprise_leads_and_funnel_events.ts';
 
 export const DEFAULT_MIGRATIONS: readonly DefaultMigration[] = [
   { filename: LEGACY_BASELINE_FILENAME, module: legacyBaseline },
@@ -147,4 +149,5 @@ export const DEFAULT_MIGRATIONS: readonly DefaultMigration[] = [
   { filename: ROUTE_ECONOMICS_FILENAME, module: routeEconomics },
   { filename: ACCOUNT_SPEND_CAP_FILENAME, module: accountSpendCap },
   { filename: CUSTOMER_KEY_GOVERNANCE_FILENAME, module: customerKeyGovernance },
+  { filename: ENTERPRISE_LEADS_AND_FUNNEL_EVENTS_FILENAME, module: enterpriseLeadsAndFunnelEvents },
 ];

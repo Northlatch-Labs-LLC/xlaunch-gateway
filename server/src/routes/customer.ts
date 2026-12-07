@@ -47,6 +47,7 @@ import {
 } from '../services/harness-access.js';
 import {
   mailConfig,
+  sendEvaluationLeadMail,
   sendHarnessAccessMail,
   sendPasswordResetMail,
   sendSignupMail,
@@ -1126,3 +1127,156 @@ customerRouter.get('/catalog', (_req: Request, res: Response) => {
     })),
   });
 });
+
+// ------------------------------------------------ enterprise evaluation leads
+
+const evaluationLeadSchema = z.object({
+  name: z.string().trim().min(1, 'Name is required').max(120),
+  email: z.string().trim().email('Enter a valid work email').max(200),
+  company: z.string().trim().min(1, 'Company is required').max(160),
+  workload: z.string().trim().min(10, 'Describe your workload (at least 10 characters)').max(2000),
+  currentProviders: z.string().trim().max(300).optional(),
+  expectedVolume: z.string().trim().max(120).optional(),
+  deploymentConstraints: z.string().trim().max(500).optional(),
+  timing: z.string().trim().max(120).optional(),
+  utmSource: z.string().trim().max(120).optional(),
+  utmMedium: z.string().trim().max(120).optional(),
+  utmCampaign: z.string().trim().max(120).optional(),
+  referrer: z.string().trim().max(300).optional(),
+  pagePath: z.string().trim().max(200).optional(),
+  website: z.string().max(200).optional(),
+});
+
+customerRouter.post(
+  '/evaluation-leads',
+  createAdminRateLimiter(10),
+  (req: Request, res: Response) => {
+    const parsed = evaluationLeadSchema.safeParse(req.body);
+    if (!parsed.success) {
+      const first = parsed.error.issues[0];
+      res.status(400).json({
+        error: {
+          message: first ? first.message : 'Invalid evaluation request',
+          fields: parsed.error.issues.map(i => ({ path: i.path.join('.'), message: i.message })),
+        },
+      });
+      return;
+    }
+    const d = parsed.data;
+    if (d.website && d.website.trim() !== '') {
+      res.status(400).json({ error: { message: 'Invalid submission' } });
+      return;
+    }
+    const cleanOpt = (v: string | undefined) => (v && v.trim() !== '' ? v.trim() : null);
+    const info = getDb().prepare(`
+      INSERT INTO evaluation_leads (
+        name, email, company, workload,
+        current_providers, expected_volume, deployment_constraints, timing,
+        utm_source, utm_medium, utm_campaign, referrer, page_path
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      d.name,
+      normalizeEmail(d.email),
+      d.company,
+      d.workload,
+      cleanOpt(d.currentProviders),
+      cleanOpt(d.expectedVolume),
+      cleanOpt(d.deploymentConstraints),
+      cleanOpt(d.timing),
+      cleanOpt(d.utmSource),
+      cleanOpt(d.utmMedium),
+      cleanOpt(d.utmCampaign),
+      cleanOpt(d.referrer),
+      cleanOpt(d.pagePath),
+    );
+    const id = Number(info.lastInsertRowid);
+    const reference = `EVAL-${String(id).padStart(4, '0')}`;
+    const row = getDb().prepare('SELECT created_at FROM evaluation_leads WHERE id = ?').get(id) as { created_at: string };
+    void sendEvaluationLeadMail({
+      reference,
+      name: d.name,
+      email: normalizeEmail(d.email),
+      company: d.company,
+      workload: d.workload,
+      currentProviders: cleanOpt(d.currentProviders),
+      expectedVolume: cleanOpt(d.expectedVolume),
+      deploymentConstraints: cleanOpt(d.deploymentConstraints),
+      timing: cleanOpt(d.timing),
+    }).catch(() => undefined);
+
+    res.status(201).json({
+      id,
+      reference,
+      createdAt: row.created_at,
+      message: 'Technical evaluation request recorded.',
+    });
+  },
+);
+
+// ---------------------------------------------------- privacy-safe funnel log
+
+const FUNNEL_EVENTS = [
+  'cta_clicked',
+  'signup_started',
+  'signup_completed',
+  'email_verified',
+  'api_key_created',
+  'quickstart_started',
+  'first_api_request_succeeded',
+  'first_api_request_failed',
+  'budget_configured',
+  'pricing_viewed',
+  'demo_form_started',
+  'demo_form_submitted',
+  'demo_booked',
+  'checkout_started',
+  'checkout_completed',
+  'team_workspace_created',
+] as const;
+
+const funnelEventSchema = z.object({
+  event: z.enum(FUNNEL_EVENTS),
+  pagePath: z.string().trim().max(80).optional(),
+  ctaLocation: z.string().trim().max(80).optional(),
+  integrationType: z.string().trim().max(80).optional(),
+  errorCategory: z.string().trim().max(80).optional(),
+  utmSource: z.string().trim().max(80).optional(),
+});
+
+function sanitizeFunnelMeta(value: string | undefined): string | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (/sk-cp-|xlaunch-|bearer\s+|@/i.test(trimmed)) return '[redacted]';
+  return trimmed.slice(0, 80);
+}
+
+customerRouter.post(
+  '/funnel-events',
+  createAdminRateLimiter(120),
+  (req: Request, res: Response) => {
+    const parsed = funnelEventSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: { message: 'Invalid funnel event' } });
+      return;
+    }
+    const d = parsed.data;
+    const db = getDb();
+    const info = db.prepare(`
+      INSERT INTO funnel_events (event_name, page_path, cta_location, integration_type, error_category, utm_source)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(
+      d.event,
+      sanitizeFunnelMeta(d.pagePath),
+      sanitizeFunnelMeta(d.ctaLocation),
+      sanitizeFunnelMeta(d.integrationType),
+      sanitizeFunnelMeta(d.errorCategory),
+      sanitizeFunnelMeta(d.utmSource),
+    );
+    const id = Number(info.lastInsertRowid);
+    if (id % 500 === 0) {
+      db.prepare('DELETE FROM funnel_events WHERE id <= ?').run(Math.max(0, id - 50_000));
+    }
+    res.status(202).json({ ok: true });
+  },
+);

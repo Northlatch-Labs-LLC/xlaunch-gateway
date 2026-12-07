@@ -293,3 +293,44 @@ billingAdminRouter.post('/poll', (_req: Request, res: Response) => {
       });
     });
 });
+
+billingAdminRouter.get('/evaluation-leads', (_req: Request, res: Response) => {
+  const rows = getDb().prepare(`
+    SELECT id, name, email, company, workload, current_providers, expected_volume,
+           deployment_constraints, timing, utm_source, utm_medium, utm_campaign,
+           referrer, page_path, status, created_at
+    FROM evaluation_leads
+    ORDER BY id DESC
+    LIMIT 100
+  `).all() as Record<string, unknown>[];
+  res.json(rows.map(row => ({
+    id: row.id,
+    reference: `EVAL-${String(row.id).padStart(4, '0')}`,
+    name: row.name,
+    email: row.email,
+    company: row.company,
+    workload: row.workload,
+    currentProviders: row.current_providers,
+    expectedVolume: row.expected_volume,
+    deploymentConstraints: row.deployment_constraints,
+    timing: row.timing,
+    utmSource: row.utm_source,
+    utmMedium: row.utm_medium,
+    utmCampaign: row.utm_campaign,
+    referrer: row.referrer,
+    pagePath: row.page_path,
+    status: row.status,
+    createdAt: row.created_at,
+  })));
+});
+
+billingAdminRouter.get('/funnel-summary', (_req: Request, res: Response) => {
+  const rows = getDb().prepare(`
+    SELECT event_name, COUNT(*) AS count
+    FROM funnel_events
+    WHERE created_at >= datetime('now', '-30 days')
+    GROUP BY event_name
+    ORDER BY count DESC, event_name ASC
+  `).all() as { event_name: string; count: number }[];
+  res.json({ windowDays: 30, events: rows.map(r => ({ event: r.event_name, count: r.count })) });
+});
