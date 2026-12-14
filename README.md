@@ -19,7 +19,7 @@ production deployment and commercial use require a license — see `LICENSE`.
 
 ## Quick start
 
-Requires Node.js 20.18+ and npm 10+.
+Requires Node.js 22+ and npm 10+.
 
 ```bash
 npm install

@@ -197,7 +197,7 @@ the data volume first anyway.
   encrypted backup feature under Keys.
 - **Rate limits:** per-IP limiters guard both `/api` and `/v1`. Tune with
   `PROXY_RATE_LIMIT_RPM` and `ADMIN_RATE_LIMIT_RPM`.
-- **Node:** the image pins Node 20, which satisfies the workspace's
+- **Node:** the image pins Node 22 (LTS; required by helmet 9, jsdom 31, vitest 5), which satisfies the workspace's
   `>=20.18.0 <25.0.0`.
 
 ---

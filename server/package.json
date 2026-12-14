@@ -55,7 +55,7 @@
     "vitest": "^4.1.12"
   },
   "engines": {
-    "node": ">=20.18.0 <25.0.0",
+    "node": ">=22.0.0 <25.0.0",
     "npm": ">=10.0.0"
   },
   "optionalDependencies": {
