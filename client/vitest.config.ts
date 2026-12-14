@@ -16,12 +16,11 @@
 //     client/node_modules. A client-level jsdom that npm chooses to nest
 //     (which it does, depending on how the rest of the tree deduplicates)
 //     makes the run die with "Cannot find package 'jsdom'".
-//   * It is pinned to ^27. jsdom 28+ depends on undici, and undici 8 both
-//     declares `engines: >=22.19.0` and calls worker_threads.markAsUncloneable
-//     unguarded — a function Node 20 does not have. Since the repo supports
-//     Node >=20.18 and CI runs the suite on Node 20, that combination fails
-//     at import time with "webidl.util.markAsUncloneable is not a function".
-//     jsdom 27 has no undici dependency at all.
+//   * It is tied to the Node floor: jsdom 28+ pulls undici 8, which needs
+//     Node >=22.19. The repo floor is Node 22 (engines >=22, Docker base
+//     node:22-bookworm-slim), so jsdom 31 is supported. Its undici is nested under
+//     node_modules/jsdom/ and never touches the server's own undici (#550).
+//     Keep the root declaration (load-bearing) — the version is free to move.
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vitest/config'
