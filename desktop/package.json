@@ -27,7 +27,7 @@
   "devDependencies": {
     "@electron/rebuild": "^4.2.1",
     "@types/better-sqlite3": "^7.6.13",
-    "@types/node": "^22.0.0",
+    "@types/node": "^26.6.12",
     "electron": "^45.5.0",
     "electron-builder": "^26.18.1",
     "esbuild": "^0.28.2",
