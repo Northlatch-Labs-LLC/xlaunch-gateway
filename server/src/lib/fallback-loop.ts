@@ -124,8 +124,8 @@ function clearModelFailure(route: RouteResult): void {
 // 0 disables the budget entirely.
 // Precedence mirrors the response cache: the settings-table value wins when
 // present (runtime-tunable), then the env var, then the default.
-// TODO(fallback-v2): AbortController hedging so a stalled attempt can be
-// abandoned mid-flight instead of only refusing to start the next one.
+// Fallback-v2 hedging uses `abortInFlight` / `disarmHedge` on attempt > 1 so an
+// upstream that fails to yield headers/first-byte within the budget is aborted mid-flight.
 export const DEFAULT_FALLBACK_TIME_BUDGET_MS = 45_000;
 export const FALLBACK_TIME_BUDGET_SETTING = 'fallback_time_budget_ms';
 
@@ -1083,9 +1083,9 @@ async function runFallbackLoopAttempts(hooks: FallbackHooks, trace: RequestTrace
     // Wall-clock budget: refuse to START another retry once spent. The first
     // attempt always runs, and so does the first RETRY — when attempt 0 alone
     // consumed the budget, refusing attempt 1 would make failover impossible
-    // for exactly the slow-failing models that need it (#751). A slow attempt
-    // is never aborted mid-flight (that is the TODO(fallback-v2) hedging
-    // work), it just becomes the last one.
+    // for exactly the slow-failing models that need it (#751). Once attempt > 1
+    // starts, pre-first-byte `abortInFlight` hedging (cancelled by `disarmHedge`)
+    // aborts a stalled upstream rather than letting it exceed the wall-clock budget.
     if (attempt > 1 && budgetMs > 0 && Date.now() - startedAt >= budgetMs) {
       hooks.onExhausted(
         exhaustedRetryError(lastError, maxRetries, { attempts, timedOut: true, budgetMs }),
