@@ -288,7 +288,7 @@ export interface EvaluationLeadMailInput {
 /** Notify Northlatch Labs and send a confirmation receipt for a technical evaluation lead. */
 export async function sendEvaluationLeadMail(lead: EvaluationLeadMailInput): Promise<MailResult> {
   if (mailConfig() === null) return { sent: false, reason: 'unconfigured' };
-  const salesTarget = process.env.SALES_NOTIFY_EMAIL?.trim() || 'contact@northlatch.dev';
+  const salesTarget = process.env.SALES_NOTIFY_EMAIL?.trim() || 'contact@northlatch.tech';
   const details = [
     `Reference: ${lead.reference}`,
     `Name: ${lead.name}`,
@@ -323,14 +323,14 @@ export async function sendEvaluationLeadMail(lead: EvaluationLeadMailInput): Pro
       '',
       'While you wait, you can inspect the live security architecture at https://xlaunch.work/security or test a scoped key immediately at https://xlaunch.work/signup?intent=gateway.',
       '',
-      '— Northlatch Labs LLC (contact@northlatch.dev)',
+      '— Northlatch Labs LLC (contact@northlatch.tech)',
     ].join('\n'),
     html: [
       `<p>Hi ${escapeMailHtml(lead.name)},</p>`,
       `<p>We recorded your technical evaluation request (<strong>${escapeMailHtml(lead.reference)}</strong>) for <strong>${escapeMailHtml(lead.company)}</strong>.</p>`,
       '<p>Our standard evaluation covers integrating one real workload, verifying budget enforcement, testing upstream failure scenarios, separating proxy overhead from upstream latency, and inspecting replayable request/run records.</p>',
       '<p>You can review our <a href="https://xlaunch.work/security">security architecture</a> or test a scoped key right away at <a href="https://xlaunch.work/signup?intent=gateway">xlaunch.work</a>.</p>',
-      '<p>— Northlatch Labs LLC (<a href="mailto:contact@northlatch.dev">contact@northlatch.dev</a>)</p>',
+      '<p>— Northlatch Labs LLC (<a href="mailto:contact@northlatch.tech">contact@northlatch.tech</a>)</p>',
     ].join('\n'),
   });
 

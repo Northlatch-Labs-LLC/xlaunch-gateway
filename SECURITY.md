@@ -11,7 +11,7 @@
 
 ## Reporting a vulnerability
 
-Email **security@northlatchlabs.com** (or open a private GitHub security advisory on this repository). Please include: affected version/commit, a reproduction or PoC, and your assessment of impact. We aim to acknowledge within **2 business days** and to publish a fix or mitigation for high/critical findings within **30 days**. Please do not open public issues for exploitable findings.
+Email **contact@northlatch.tech** (or open a private GitHub security advisory on this repository). Please include: affected version/commit, a reproduction or PoC, and your assessment of impact. We aim to acknowledge within **2 business days** and to publish a fix or mitigation for high/critical findings within **30 days**. Please do not open public issues for exploitable findings.
 
 ## Security-relevant configuration
 

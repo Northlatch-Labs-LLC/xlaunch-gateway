@@ -13,7 +13,7 @@ let server: http.Server;
 beforeAll(async () => {
   process.env.ENCRYPTION_KEY = '0'.repeat(64);
   initDb(':memory:');
-  dashToken = mintDashboardToken('ops@northlatch.dev');
+  dashToken = mintDashboardToken('contact@northlatch.tech');
   app = createApp();
   server = app.listen(0, '127.0.0.1');
   if (!server.listening) await new Promise<void>(r => server.once('listening', () => r()));
