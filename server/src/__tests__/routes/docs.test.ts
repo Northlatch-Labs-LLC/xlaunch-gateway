@@ -41,8 +41,19 @@ describe('OpenAPI docs routes', () => {
     expect(contentType).toContain('text/html');
     // Self-hosted: the page fetches the local spec, not a CDN asset.
     expect(raw).toContain('openapi.json');
+    expect(raw).toContain('<script src="docs.js" defer></script>');
+    expect(raw).not.toMatch(/<script\b[^>]*>[\s\S]*?\S[\s\S]*?<\/script>/i);
     expect(raw).not.toContain('unpkg.com');
     expect(raw).not.toContain('cdn.');
+  });
+
+  it('serves the externalized /v1/docs.js viewer script without authentication under script-src self', async () => {
+    const js = await request(app, 'GET', '/v1/docs.js');
+    expect(js.status).toBe(200);
+    expect(js.contentType).toContain('javascript');
+    expect(js.raw).toContain("fetch('openapi.json'");
+    expect(js.raw).not.toContain('unpkg.com');
+    expect(js.raw).not.toContain('cdn.');
   });
 
   it('does not require an API key for the docs (they expose no secrets)', async () => {

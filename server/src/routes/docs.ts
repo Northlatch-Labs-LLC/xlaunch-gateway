@@ -1,10 +1,11 @@
 import { Router, type Request, type Response } from 'express';
 import { openapiSpec } from '../docs/openapi.js';
-import { DOCS_HTML } from '../docs/docs-page.js';
+import { DOCS_HTML, DOCS_SCRIPT } from '../docs/docs-page.js';
 
 // Static, unauthenticated API reference for the public `/v1` surface:
 //   GET /v1/openapi.json  — the OpenAPI 3.0 spec (served as JSON)
-//   GET /v1/docs          — a self-contained viewer that renders that spec
+//   GET /v1/docs          — the self-contained HTML shell
+//   GET /v1/docs.js       — viewer script (external so strict `script-src 'self'` CSP holds)
 //
 // Both are static and expose no secrets, so they are intentionally not gated by
 // the unified API key. Mounted before the proxy rate limiter in app.ts so the
@@ -20,4 +21,9 @@ docsRouter.get('/openapi.json', (_req: Request, res: Response) => {
 docsRouter.get('/docs', (_req: Request, res: Response) => {
   res.setHeader('Cache-Control', 'public, max-age=3600');
   res.type('html').send(DOCS_HTML);
+});
+
+docsRouter.get('/docs.js', (_req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.type('application/javascript; charset=utf-8').send(DOCS_SCRIPT);
 });
