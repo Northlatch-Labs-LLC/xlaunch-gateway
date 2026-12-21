@@ -29,7 +29,7 @@
   },
   "devDependencies": {
     "concurrently": "^9.1.2",
-    "jsdom": "^31.2.0"
+    "jsdom": "^31.3.0"
   },
   "engines": {
     "node": ">=22.0.0 <25.0.0",
@@ -40,13 +40,13 @@
     "esbuild": true
   },
   "optionalDependencies": {
-    "@rolldown/binding-darwin-arm64": "1.5.0",
-    "@rolldown/binding-darwin-x64": "1.5.0",
-    "@rolldown/binding-linux-x64-gnu": "1.5.0",
-    "@rolldown/binding-linux-x64-musl": "1.5.0",
-    "@rolldown/binding-win32-x64-msvc": "1.5.0",
-    "@rolldown/binding-linux-arm64-gnu": "1.5.0",
-    "@rolldown/binding-linux-arm64-musl": "1.5.0",
+    "@rolldown/binding-darwin-arm64": "1.5.1",
+    "@rolldown/binding-darwin-x64": "1.5.1",
+    "@rolldown/binding-linux-x64-gnu": "1.5.1",
+    "@rolldown/binding-linux-x64-musl": "1.5.1",
+    "@rolldown/binding-win32-x64-msvc": "1.5.1",
+    "@rolldown/binding-linux-arm64-gnu": "1.5.1",
+    "@rolldown/binding-linux-arm64-musl": "1.5.1",
     "@img/sharp-linux-x64": "0.35.6",
     "@img/sharp-linux-arm64": "0.35.6",
     "@img/sharp-darwin-x64": "0.35.6",
